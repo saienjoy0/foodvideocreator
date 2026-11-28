@@ -1,10 +1,14 @@
 name: TIC Yulinggao 08G SDK225
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-yulinggao-08g-20261122.yml'
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: tic-yulinggao-20261128-bundled3-retry
+  group: tic-yulinggao-20261129-singlekey
   cancel-in-progress: false
 jobs:
   voice:
@@ -12,23 +16,8 @@ jobs:
     timeout-minutes: 90
     env:
       STEM: tic_yulinggao_20261122_08g_v1
-      # Three keys may be stored together in one GitHub Secret, not as three secrets.
-      # Extract locally; do not print any credentials.
-      COMBINED_GEMINI_KEYS: ${{ secrets.GEMINI_API_KEY }}
-      BUNDLED_GEMINI_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-      EXTRA_GEMINI_KEYS: |
-        ${{ secrets.GEMINI_API_KEY_1 }}
-        ${{ secrets.GEMINI_API_KEY_2 }}
-        ${{ secrets.GEMINI_API_KEY_3 }}
-        ${{ secrets.GEMINI_API_KEY_4 }}
-        ${{ secrets.GEMINI_API_KEY_5 }}
-        ${{ secrets.GEMINI_API_KEY2 }}
-        ${{ secrets.GEMINI_API_KEY3 }}
-        ${{ secrets.GEMINI_API_KEY4 }}
-        ${{ secrets.GEMINI_API_KEY5 }}
-        ${{ secrets.GEMINI_API_KEY_SUB }}
-        ${{ secrets.GEMINI_API_KEY_BACKUP }}
-        ${{ secrets.GOOGLE_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned SDK
@@ -36,42 +25,26 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q 'google-genai==2.25.0'
           .venv/bin/python -c 'import importlib.metadata as m; assert m.version("google-genai") == "2.25.0"'
-      - name: Resolve 3-key bundled secret and exclude exhausted primary
+      - name: Check single configured Gemini key
+        shell: bash
+        run: |
+          test -n "${GEMINI_API_KEY:-}" || { echo "GEMINI_API_KEY is not set"; exit 2; }
+          echo "One GitHub Secret is configured; key value will not be displayed"
+      - name: Fail fast on exhausted monthly spend cap
         shell: bash
         run: |
           python3 - <<'PY'
-          import os, re, json, uuid
-          combined=os.environ.get("COMBINED_GEMINI_KEYS","")
-          bundle=os.environ.get("BUNDLED_GEMINI_KEYS","")
-          extras=os.environ.get("EXTRA_GEMINI_KEYS","")
-          def split_keys(raw):
-              # Works with adjacent, newline, literal \\n, CSV, semicolon, pipe or JSON.
-              recognized=re.findall(r"AIza[0-9A-Za-z_-]{25,}", raw)
-              if recognized: return list(dict.fromkeys(recognized))
-              try:
-                  parsed=json.loads(raw)
-                  if isinstance(parsed,list):
-                      return [str(k).strip() for k in parsed if str(k).strip()]
-              except (json.JSONDecodeError,TypeError,ValueError):
-                  pass
-              return [s.strip().strip("\"'") for s in re.split(r"[\s,;|]+|\\n", raw) if s.strip()]
-          primary=list(dict.fromkeys(split_keys(combined)))
-          multi=list(dict.fromkeys(split_keys(bundle)))
-          extra=list(dict.fromkeys(split_keys(extras)))
-          # Old single GEMINI_API_KEY is exhausted. Never pass it to Gemini.
-          exhausted=primary[0] if primary else None
-          # Multiple keys may be stored in ONE secret GEMINI_API_KEYS (plural).
-          # Also support multiple keys in the singular secret after its first.
-          keys=list(dict.fromkeys(multi+primary[1:]+extra))
-          keys=[k for k in keys if k and k!=exhausted]
-          if not keys:
-              raise SystemExit("No alternate key in GEMINI_API_KEYS, GEMINI_API_KEY or numbered secrets. Refusing to use exhausted primary.")
-          for key in keys:
-              print("::add-mask::"+key)
-          delimiter="TIC_GEMINI_KEYS_"+uuid.uuid4().hex
-          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as out:
-              out.write(f"GEMINI_API_KEYS<<{delimiter}\\n"+"\\n".join(keys)+f"\\n{delimiter}\\n")
-          print("Primary entries:",len(primary),"; bundled entries:",len(multi),"; excluded exhausted primary; usable alternate entries:",len(keys))
+          from pathlib import Path
+          p=Path('scripts/run_voice_batch.py')
+          src=p.read_text(encoding='utf-8')
+          mark='            if is_rate_limit(err):\\n'
+          mark=mark.replace('\\n','\n')
+          assert src.count(mark)==1
+          add=('            if "monthly spending cap" in err.lower():\n'
+               '                print("Gemini monthly spending cap reached; stop without repeated retries", flush=True)\n'
+               '                save(push=False)\n'
+               '                raise SystemExit(3)\n')
+          p.write_text(src.replace(mark,add+mark),encoding='utf-8')
           PY
       - name: Prepare exact approved 20-line voice request
         run: |
