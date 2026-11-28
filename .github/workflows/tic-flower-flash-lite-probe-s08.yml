@@ -1,0 +1,32 @@
+name: TIC Flower Gemini Flash Lite Probe s08
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-flower-flash-lite-probe-s08.yml'
+permissions:
+  contents: read
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned SDK
+        run: python -m pip install 'google-genai==2.25.0'
+      - name: Generate approved final line with alternate Gemini TTS model
+        run: python -u scripts/tic_mohr_flower_missing_lite_08g.py s08
+        timeout-minutes: 10
+      - name: Upload valid Gemini WAV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-flower-lite-s08
+          path: tts_flower_missing/
+          if-no-files-found: warn
+          retention-days: 30
