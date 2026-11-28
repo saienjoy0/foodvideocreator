@@ -1,0 +1,13 @@
+keys: 1
+ok 1/20 s01 4.15s key#1
+timeout s02 #1
+ok 2/20 s02 8.67s key#1
+timeout s03 #1
+timeout s03 #2
+timeout s03 #3
+timeout s03 #4
+timeout s03 #5
+timeout s03 #6
+timeout s03 #7
+FAILED s03: timeout 180s
+timeout s04 #1
