@@ -1,4 +1,5 @@
 name: TIC Beef Ribs 08G Puck SDK225 independent
+# Retry approved four lines with one-key minimum (2026-11-29), no text changes
 on:
   push:
     branches: [main]
