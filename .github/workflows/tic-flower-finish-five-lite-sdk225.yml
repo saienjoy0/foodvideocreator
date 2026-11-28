@@ -1,0 +1,48 @@
+name: TIC Flower Finish Five Gemini Lite SDK225
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-flower-finish-five-lite-sdk225.yml'
+permissions:
+  contents: read
+jobs:
+  gemini_lite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        segment: [s03, s04, s05, s06, s07]
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Gemini SDK
+        run: python -m pip install 'google-genai==2.25.0'
+      - name: Generate exact original script in Gemini Flash Lite TTS
+        timeout-minutes: 10
+        run: python -u scripts/tic_mohr_flower_missing_lite_08g.py '${{ matrix.segment }}'
+      - name: Verify WAV
+        run: |
+          python - <<'PY'
+          import wave, json
+          from pathlib import Path
+          sid='${{ matrix.segment }}'
+          p=Path('tts_flower_missing')/f'{sid}.wav'
+          with wave.open(str(p),'rb') as w: assert w.getnframes()>0
+          r=json.loads(Path('tts_flower_missing',f'{sid}.json').read_text())
+          assert r['id']==sid
+          PY
+      - name: Upload segment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-flower-lite-${{ matrix.segment }}
+          path: tts_flower_missing/
+          if-no-files-found: warn
+          retention-days: 30
