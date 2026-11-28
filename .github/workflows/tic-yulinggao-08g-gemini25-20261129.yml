@@ -180,7 +180,7 @@ jobs:
           result=json.loads(pr.stdout)
           assert target.exists() and target.stat().st_size>44
           manifest=target.parent/"manifest.json"
-          manifest.write_text(json.dumps({"s01":round(float(result["duration"]),3)},indent=2)+"\\n",encoding="utf-8")
+          manifest.write_text(json.dumps({"s01":round(float(result["duration"]),3)},indent=2)+chr(10),encoding="utf-8")
           print("First Gemini WAV success: s01 duration",result["duration"],"seconds")
           PY
       - name: Space Gemini calls to reduce 429 rate limits
