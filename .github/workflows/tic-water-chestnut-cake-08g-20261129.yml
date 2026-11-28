@@ -1,0 +1,87 @@
+name: TIC Water Chestnut Cake 08G SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-water-chestnut-cake-08g-20261129.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record run ID
+        run: |
+          mkdir -p voice_batches
+          printf '{"run_id":%s,"status":"running"}\n' "$GITHUB_RUN_ID" > voice_batches/tic_water_chestnut_cake_08g_latest_run.json
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add voice_batches/tic_water_chestnut_cake_08g_latest_run.json
+          git commit -m 'Track water chestnut cake TTS run [skip ci]'
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Install exact SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Generate approved narration at natural speed
+        run: |
+          test -n "$GEMINI_API_KEY"
+          .venv/bin/python -u - <<'PY'
+          import concurrent.futures, json, subprocess, sys, wave, hashlib
+          from pathlib import Path
+          req = {"profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"明るく親しみやすく、好奇心と料理への楽しさが自然に伝わる成人男性の料理紹介ナレーション。口先だけの大げさな演技や絶叫を避け、自然な会話速度で、早口にせず明瞭に発音する。本文だけを一文字も変えずに発声する。"},"lines":[{"id":"c01","text":"まるで宝石みたいな蒸し菓子。実は、泥だらけの野菜からできている。"},{"id":"c02","text":"中国南部では、飲茶でも親しまれているお菓子。"},{"id":"c03","text":"材料はミズクワイ。水辺の泥の中で育つ野菜。"},{"id":"c04","text":"中華料理では、シャキシャキした食感でおなじみの食材。"},{"id":"c05","text":"皮をむかずに、石臼で細かく砕いていく。"},{"id":"c06","text":"水を加え、今度はすりつぶしていく。"},{"id":"c07","text":"欲しいのは果肉ではなく、中に含まれるでんぷん。"},{"id":"c08","text":"布でこして、繊維とでんぷんを含んだ液体を分ける。"},{"id":"c09","text":"でんぷんは冷たい水には溶けない。"},{"id":"c10","text":"しばらく置くだけで、底に沈んでいく。"},{"id":"c11","text":"底の粉を残し、上澄みを捨てて水で洗い直す。"},{"id":"c12","text":"あんなに茶色かった液体から、真っ白な粉が取れる。"},{"id":"c13","text":"粉を布に広げ、天日でしっかり乾燥させる。"},{"id":"c14","text":"家で作るなら、市販のミズクワイの粉でも大丈夫。"},{"id":"c15","text":"ここからは色作り。青と赤の色液を用意する。"},{"id":"c16","text":"水と粉は二対一の割合で混ぜ合わせる。"},{"id":"c17","text":"生地の一部を火にかけ、とろみが出たら残りに混ぜる。"},{"id":"c18","text":"でんぷんは熱と水で膨らみ、とろみが生まれる。"},{"id":"c19","text":"まずは白い生地を入れ、蒸して土台を作る。"},{"id":"c20","text":"表面が固まってから、紫の生地を重ねて蒸す。"},{"id":"c21","text":"一層ずつ固めるから、色が混ざらず模様ができる。"},{"id":"c22","text":"最後に白い生地を重ねて、蒸し上げる。"},{"id":"c23","text":"このお菓子の特徴は、ぷるんと弾力のある食感。"},{"id":"c24","text":"十分に冷ますと、型から取り出しやすくなる。"},{"id":"c25","text":"切ってみると、この断面！"}]}
+          out = Path('voice_outputs/tic_water_chestnut_cake_20261129')
+          out.mkdir(parents=True, exist_ok=True)
+          (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2),encoding='utf-8')
+          def generate(line):
+              path = out/(line['id']+'.wav')
+              errors=[]
+              for model in [req['profile']['model'],'gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+                  try:
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150)
+                      if p.returncode:
+                          err=(p.stderr or p.stdout)[-500:]
+                          errors.append(err)
+                          if 'API_KEY_INVALID' in err or 'monthly spending cap' in err: break
+                          continue
+                      with wave.open(str(path),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          n=w.getnframes()
+                          assert n>4800 and len(w.readframes(n))==2*n
+                      result=dict(line,model=model,seconds=n/24000,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                      print('OK',result,flush=True)
+                      return result
+                  except Exception as exc:
+                      errors.append(str(exc))
+              if path.exists(): path.unlink()
+              print('FAILED',line['id'],errors,flush=True)
+              return dict(line,errors=errors)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results=list(pool.map(generate,req['lines']))
+          (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+          if any('errors' in r for r in results): raise SystemExit(1)
+          PY
+      - name: Upload WAVs and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-voice-water-chestnut-cake-${{ github.run_id }}
+          path: voice_outputs/tic_water_chestnut_cake_20261129/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Record final status
+        if: always()
+        run: |
+          printf '{"run_id":%s,"status":"%s"}\n' "$GITHUB_RUN_ID" '${{ job.status }}' > voice_batches/tic_water_chestnut_cake_08g_latest_run.json
+          git add voice_batches/tic_water_chestnut_cake_08g_latest_run.json
+          git commit -m 'Record water chestnut cake TTS status [skip ci]' || true
+          git pull --rebase origin main
+          git push origin HEAD:main
