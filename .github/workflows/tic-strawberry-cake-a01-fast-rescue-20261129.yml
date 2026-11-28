@@ -1,0 +1,55 @@
+name: TIC Strawberry Cake a01 Solo Rescue SDK225
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-strawberry-cake-a01-fast-rescue-20261129.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned Gemini SDK
+        run: python -m pip install -q 'google-genai==2.25.0'
+      - name: Generate a01 exact approved phrase
+        run: |
+          python -u - <<'PY'
+          import json,os,pathlib,subprocess,sys,wave,hashlib
+          req=json.loads(pathlib.Path('voice_batches/tic_strawberry_brick_cake_20261122_08g_v1.json').read_text(encoding='utf8'))
+          assert [(x['id'],x['text']) for x in req['lines']]==[('a01','レンガみたいな、いちごケーキ！'),('a02','いちごとクリームで、レンガ模様！')]
+          assert req['profile']['voice_name']=='Puck'
+          row=req['lines'][0]
+          out=pathlib.Path('cake08g_solo_a01');out.mkdir(exist_ok=True)
+          for model in ['gemini-3.8-flash-lite-tts','gemini-3.1-flash-tts-preview','gemini-3.8-flash-tts']:
+              prof=dict(req['profile'],model=model)
+              wav=(out/'a01.wav').resolve()
+              p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':row['text'],'output_path':str(wav),'profile':prof},ensure_ascii=False),capture_output=True,text=True,timeout=75)
+              if p.returncode==0 and wav.exists():
+                  with wave.open(str(wav),'rb') as w:
+                      duration=w.getnframes()/w.getframerate()
+                      assert duration>0.3
+                  m={'segment':'a01','text':row['text'],'voice':'Puck','model':model,'sdk':'google-genai==2.25.0','duration_s':round(duration,6),'sha256_text':hashlib.sha256(row['text'].encode('utf8')).hexdigest(),'wav_sha256':hashlib.sha256(wav.read_bytes()).hexdigest()}
+                  (out/'manifest.json').write_text(json.dumps(m,ensure_ascii=False,indent=2),encoding='utf8')
+                  print('SUCCESS',model,round(duration,3),flush=True)
+                  break
+              print('MODEL FAILED',model,(p.stderr or '')[-500:],flush=True)
+              wav.unlink(missing_ok=True)
+          else: raise SystemExit('All Gemini TTS models failed for a01')
+          PY
+      - name: Upload standalone Gemini WAV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-strawberry-cake-a01-solo-rescue
+          path: cake08g_solo_a01/
+          if-no-files-found: warn
+          retention-days: 30
