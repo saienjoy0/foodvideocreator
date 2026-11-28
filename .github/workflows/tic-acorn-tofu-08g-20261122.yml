@@ -2,10 +2,6 @@ name: TIC Acorn Tofu 08G SDK225
 # Retry request 2026-11-29: single GEMINI_API_KEY, approved narration unchanged
 on:
   workflow_dispatch:
-  issues:
-    types: [opened]
-  issue_comment:
-    types: [created]
   schedule:
     - cron: '7,22,37,52 * * * *'
   push:
@@ -15,13 +11,11 @@ on:
 permissions:
   contents: write
   actions: read
-  issues: write
 concurrency:
   group: tic-acorn-tofu-08g-20261122
   cancel-in-progress: false
 jobs:
   synthesize:
-    if: (github.event_name != 'issues' && github.event_name != 'issue_comment') || github.event.issue.title == '[TIC 08G acorn] Resume Gemini WAV generation'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -39,9 +33,6 @@ jobs:
           git commit -m "Track acorn TTS run ${GITHUB_RUN_ID} [skip ci]" || true
           git pull --rebase origin main || true
           git push origin HEAD:main || true
-          if [ "$GITHUB_EVENT_NAME" = "issues" ] || [ "$GITHUB_EVENT_NAME" = "issue_comment" ]; then
-            GH_TOKEN="${{ github.token }}" gh api repos/${{ github.repository }}/issues/1/comments -f body="Gemini acorn TTS job started: run_id=$GITHUB_RUN_ID" || true
-          fi
       - name: Install exact successful Gemini SDK
         run: |
           python3 -m venv .venv
