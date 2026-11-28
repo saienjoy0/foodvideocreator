@@ -1,0 +1,85 @@
+name: TIC Yulinggao 08G Restore Missing s18
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-yulinggao-08g-s18-recovery-20261129.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  s18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      APPROVED_S18: '作っておいた玉霊膏を加え、水を注ぐ。'
+      APPROVED_PROFILE: '{"model":"gemini-2.5-flash-lite-preview-tts","voice_name":"Puck","style":"成人男性、力強く熱血系でエネルギッシュだが過剰に叫ばず、聞き取りやすい自然な日本語の料理ナレーション。口先の過剰な演技や感嘆詞を入れず、映像の変化を落ち着きと芯のある抑揚で伝える。決して早口にせず、尺合わせの倍速・強制高速化を一切しない。各文を自然な速度で発音し、間を取り、読み上げるのは以下の本文だけ。句読点、語順、文章、数字を変更・追加・省略しない。"}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Gemini SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+      - name: Restore previous 19 WAV and generate final missing line
+        shell: bash
+        timeout-minutes: 38
+        run: |
+          set -euo pipefail
+          mkdir -p voice_outputs/yulinggao_20
+          gh run download 46171452231 -R saienjoy0/foodvideocreator -n gemini-voice-batch-tic_yulinggao_20261129_08g_multi_v5 -D voice_outputs/yulinggao_20
+          python3 - <<'PY'
+          import json,wave,os,time,subprocess,sys
+          from pathlib import Path
+          root=Path("voice_outputs/yulinggao_20")
+          items=sorted(root.glob("s??.wav"))
+          assert len(items)==19,[p.name for p in items]
+          assert not (root/"s18.wav").exists()
+          profile=json.loads(os.environ["APPROVED_PROFILE"])
+          text=os.environ["APPROVED_S18"]
+          assert text=="作っておいた玉霊膏を加え、水を注ぐ。"
+          models=["gemini-3.1-flash-tts-preview","gemini-3.8-flash-lite-tts","gemini-3.8-flash-tts","gemini-2.5-flash-preview-tts","gemini-2.5-pro-preview-tts"]
+          wav=(root/"s18.wav").resolve()
+          result=None
+          for round_idx in range(3):
+           for model in models:
+            payload={"text":text,"profile":dict(profile,model=model),"output_path":str(wav)}
+            try:
+             p=subprocess.run([".venv/bin/python","examples/gemini_voice_command.py"],input=json.dumps(payload,ensure_ascii=False),text=True,capture_output=True,timeout=105)
+             err=p.stderr or ""
+            except subprocess.TimeoutExpired:
+             err="timeout";p=None
+            if p and p.returncode==0 and wav.exists() and wav.stat().st_size>1000:
+             with wave.open(str(wav),"rb") as f:
+              secs=f.getnframes()/f.getframerate()
+              assert secs>0.5 and secs<12
+             result={"model":model,"duration":round(secs,3),"text":text}
+             print("SUCCESS s18",model,round(secs,3),flush=True)
+             break
+            reason=("INVALID_KEY" if "API_KEY_INVALID" in err else "DAILY_QUOTA" if "GenerateRequestsPerDay" in err else "429" if "429" in err else "TIMEOUT" if "timeout" in err.lower() else "OTHER")
+            print("FAILED s18",model,reason,flush=True)
+            if reason=="INVALID_KEY":raise SystemExit("Key invalid")
+            time.sleep(3)
+           if result:break
+           if round_idx<2:time.sleep(25)
+          if not result:raise SystemExit("All Gemini TTS models failed to produce s18")
+          manifest=json.loads((root/"manifest.json").read_text())
+          manifest["s18"]=result["duration"]
+          assert len(manifest)==20
+          (root/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+chr(10))
+          (root/"s18_provenance.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+chr(10))
+          for i in range(1,21):
+           file=root/(f"s{i:02d}.wav")
+           with wave.open(str(file),"rb") as f:
+            assert f.getnframes()>0
+          print("QA 20 WAV/20: PASS",flush=True)
+          PY
+      - name: Upload completed 20 clip set
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-yulinggao-08g-20wav
+          path: voice_outputs/yulinggao_20/
+          retention-days: 30
+          if-no-files-found: warn
