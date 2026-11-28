@@ -1,0 +1,53 @@
+name: TIC Flower Remaining Seven Gemini SDK225
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-flower-remaining-seven-sdk225.yml'
+permissions:
+  contents: read
+jobs:
+  gemini_tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        segment: [s02, s03, s04, s05, s06, s07, s08]
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin successful SDK to 2.25.0
+        run: python -m pip install 'google-genai==2.25.0'
+      - name: Verify available Gemini API key
+        shell: bash
+        run: test -n "$GEMINI_API_KEY" || { echo "API key unavailable"; exit 1; }
+      - name: Generate this original approved narration line
+        timeout-minutes: 11
+        run: python -u scripts/tic_mohr_flower_missing_08g.py '${{ matrix.segment }}'
+      - name: Verify WAV and metadata
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import wave,json
+          sid='${{ matrix.segment }}'
+          p=Path(f'tts_flower_missing/{sid}.wav')
+          j=json.loads(Path(f'tts_flower_missing/{sid}.json').read_text())
+          with wave.open(str(p),'rb') as wav:
+              assert wav.getnframes()>0 and wav.getframerate()>0
+          assert j['id']==sid
+          print('verified',sid)
+          PY
+      - name: Upload segment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-flower-08g-${{ matrix.segment }}
+          path: tts_flower_missing/
+          if-no-files-found: warn
+          retention-days: 30
