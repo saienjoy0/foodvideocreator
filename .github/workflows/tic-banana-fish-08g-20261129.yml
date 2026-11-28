@@ -1,0 +1,99 @@
+name: TIC Banana Leaf Fish 08G SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-banana-fish-08g-20261129.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tic-banana-fish-08g-20261129
+  cancel-in-progress: false
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Track run and write exact approved request
+        run: |
+          mkdir -p voice_batches voice_outputs/tic_banana_fish_20261129
+          cat > voice_outputs/tic_banana_fish_20261129/request.json <<'JSON'
+          {"profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"成人男性の力強くエネルギッシュで親しみやすい日本語料理Shortsナレーション。語句を明瞭に自然な会話速度で発音し、早口や倍速など尺に合わせた強制高速化は一切しない。声の強さと抑揚は適度で、過剰に叫ばない。文ごとに自然な間を取り、本文以外は一切発声しない。承認済み各行の全文・句読点・文章の順序を変えずに省略も追加も言い換えもせず、そのまま読み上げる。"},"lines":[{"id":"f01","text":"灰の中で魚を焼く。","start":0,"end":3},{"id":"f02","text":"バナナの葉に魚を丸ごとのせる。","start":3,"end":7},{"id":"f03","text":"上からも葉をかぶせる。","start":7,"end":10},{"id":"f04","text":"こうすると魚の水分が逃げにくく、葉の中で蒸し焼きにできる。","start":10,"end":18},{"id":"f05","text":"すぐ横で薪を燃やして、じっくり火を通す。","start":18,"end":24},{"id":"f06","text":"灰をどけると、湯気が立ち上る。","start":28,"end":32},{"id":"f07","text":"葉の香りも魚に移るのが特徴だ。","start":33,"end":37},{"id":"f08","text":"箸で骨を外すと、白い身がほろっと崩れる。","start":37,"end":43}]}
+          JSON
+          printf '{"run_id":%s,"status":"running"}\n' "$GITHUB_RUN_ID" > voice_batches/tic_banana_fish_08g_run.json
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add -f voice_batches/tic_banana_fish_08g_run.json
+          git commit -m "Track banana fish TTS run $GITHUB_RUN_ID [skip ci]" || true
+          git pull --rebase origin main && git push origin HEAD:main || true
+      - name: Install pinned Gemini SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+          test -n "$GEMINI_API_KEY"
+      - name: Generate eight exact utterances at natural speed
+        run: |
+          .venv/bin/python -u - <<'PY'
+          import concurrent.futures, json, subprocess, sys, wave, threading
+          from pathlib import Path
+          out=Path('voice_outputs/tic_banana_fish_20261129')
+          req=json.loads((out/'request.json').read_text())
+          assert len(req['lines']) == 8
+          stop=threading.Event()
+          def one(line):
+              lid=line['id']; path=out/(lid+'.wav')
+              if stop.is_set(): return lid, {'error':'credential or spending cap failure'}
+              errors=[]
+              for model in ['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+                  if stop.is_set(): break
+                  path.unlink(missing_ok=True)
+                  try:
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),capture_output=True,text=True,timeout=150)
+                      if p.returncode: raise RuntimeError((p.stderr or p.stdout)[-700:])
+                      with wave.open(str(path),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          n=w.getnframes(); assert n>4800 and len(w.readframes(n))==2*n
+                      duration=n/24000
+                      return lid, {'duration':duration,'model':model,'voice':'Puck','text':line['text'],'planned_start':line['start'],'planned_end':line['end']}
+                  except Exception as e:
+                      errors.append(str(e)); print(lid,model,str(e)[-300:],flush=True)
+                      if 'API_KEY_INVALID' in str(e) or 'monthly spending cap' in str(e):
+                          stop.set(); break
+              path.unlink(missing_ok=True)
+              return lid, {'error':errors}
+          results={}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              for f in concurrent.futures.as_completed([pool.submit(one,l) for l in req['lines']]):
+                  lid,r=f.result(); results[lid]=r
+                  (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+                  print(lid, r.get('duration',r.get('error')),flush=True)
+          assert len(results)==8 and all('duration' in r for r in results.values()), 'Some WAVs missing'
+          PY
+      - name: Upload WAVs and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-banana-fish-${{ github.run_id }}
+          path: voice_outputs/tic_banana_fish_20261129/
+          retention-days: 30
+      - name: Record final progress
+        if: always()
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path('voice_outputs/tic_banana_fish_20261129/manifest.json')
+          m=json.loads(p.read_text()) if p.exists() else {}
+          n=sum('duration' in v for v in m.values())
+          Path('voice_batches/tic_banana_fish_08g_run.json').write_text(json.dumps({'run_id':int(os.environ['GITHUB_RUN_ID']),'wav_count':n,'total':8,'status':'all_wavs_generated' if n==8 else 'partial'}))
+          PY
+          git add -f voice_batches/tic_banana_fish_08g_run.json voice_outputs/tic_banana_fish_20261129/manifest.json || true
+          git commit -m "Record banana fish WAV progress $GITHUB_RUN_ID [skip ci]" || true
+          git pull --rebase origin main && git push origin HEAD:main || true
