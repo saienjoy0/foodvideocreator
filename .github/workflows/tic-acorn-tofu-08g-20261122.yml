@@ -2,6 +2,8 @@ name: TIC Acorn Tofu 08G SDK225
 # Retry request 2026-11-29: single GEMINI_API_KEY, approved narration unchanged
 on:
   workflow_dispatch:
+  issues:
+    types: [opened]
   schedule:
     - cron: '7,22,37,52 * * * *'
   push:
@@ -16,6 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   synthesize:
+    if: github.event_name != 'issues' || github.event.issue.title == '[TIC 08G acorn] Resume Gemini WAV generation'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
