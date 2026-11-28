@@ -1,4 +1,5 @@
 name: TIC Acorn Tofu 08G SDK225
+# Retry request 2026-11-29: single GEMINI_API_KEY, approved narration unchanged
 on:
   push:
     branches: [main]
