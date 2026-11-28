@@ -15,20 +15,6 @@ jobs:
     timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GEMINI_API_KEYS: |
-        ${{ secrets.GEMINI_API_KEY }}
-        ${{ secrets.GEMINI_API_KEY_1 }}
-        ${{ secrets.GEMINI_API_KEY_2 }}
-        ${{ secrets.GEMINI_API_KEY_3 }}
-        ${{ secrets.GEMINI_API_KEY_4 }}
-        ${{ secrets.GEMINI_API_KEY_5 }}
-        ${{ secrets.GEMINI_API_KEY2 }}
-        ${{ secrets.GEMINI_API_KEY3 }}
-        ${{ secrets.GEMINI_API_KEY4 }}
-        ${{ secrets.GEMINI_API_KEY5 }}
-        ${{ secrets.GEMINI_API_KEY_SUB }}
-        ${{ secrets.GEMINI_API_KEY_BACKUP }}
-        ${{ secrets.GOOGLE_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - name: Install exact successful Gemini SDK
