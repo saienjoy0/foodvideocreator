@@ -1,0 +1,81 @@
+name: TIC Yulinggao 08G s18 Gemini split fallback
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-yulinggao-08g-s18-two-parts-20261129.yml'
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      APPROVED_PROFILE: '{"model":"gemini-2.5-flash-lite-preview-tts","voice_name":"Puck","style":"成人男性、力強く熱血系でエネルギッシュだが過剰に叫ばず、聞き取りやすい自然な日本語の料理ナレーション。口先の過剰な演技や感嘆詞を入れず、映像の変化を落ち着きと芯のある抑揚で伝える。決して早口にせず、尺合わせの倍速・強制高速化を一切しない。各文を自然な速度で発音し、間を取り、読み上げるのは以下の本文だけ。句読点、語順、文章、数字を変更・追加・省略しない。"}'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install exact Gemini SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+      - name: Generate two segments of exact s18 text and assemble WAV
+        shell: bash
+        timeout-minutes: 16
+        run: |
+          set -eo pipefail
+          .venv/bin/python -u - <<'PY'
+          import json,os,subprocess,sys,wave,time,hashlib
+          from pathlib import Path
+          root=Path("voice_outputs/s18_fallback")
+          root.mkdir(parents=True,exist_ok=True)
+          parts=["作っておいた玉霊膏を加え、","水を注ぐ。"]
+          full="".join(parts)
+          assert full=="作っておいた玉霊膏を加え、水を注ぐ。"
+          voice=json.loads(os.environ["APPROVED_PROFILE"])
+          assert voice["voice_name"]=="Puck"
+          models=["gemini-3.1-flash-tts-preview","gemini-3.8-flash-lite-tts","gemini-3.8-flash-tts","gemini-2.5-flash-preview-tts"]
+          for n,text in enumerate(parts):
+           output=(root/(f"part{n+1}.wav")).resolve()
+           for model in models:
+            try:
+             p=subprocess.run([".venv/bin/python","examples/gemini_voice_command.py"],input=json.dumps({"text":text,"profile":dict(voice,model=model),"output_path":str(output)},ensure_ascii=False),text=True,capture_output=True,timeout=85)
+            except subprocess.TimeoutExpired:
+             print("TIMEOUT part",n+1,model,flush=True);continue
+            if p.returncode==0 and output.is_file() and output.stat().st_size>1000:
+             print("SUCCESS part",n+1,model,flush=True);break
+            e=p.stderr or ""
+            why="429" if "429" in e else "INVALID" if "API_KEY_INVALID" in e else "OTHER"
+            print("FAILED part",n+1,model,why,flush=True)
+            if why=="INVALID":raise SystemExit("API key invalid")
+           else:raise SystemExit("Unable to generate part "+str(n+1))
+          frames=[]
+          rates=set()
+          for n in range(2):
+           with wave.open(str(root/(f"part{n+1}.wav")),"rb") as w:
+            assert w.getnchannels()==1 and w.getsampwidth()==2
+            rates.add(w.getframerate())
+            frames.append(w.readframes(w.getnframes()))
+          assert len(rates)==1
+          rate=rates.pop()
+          # 80ms transition silence at the original comma
+          silence=b"\x00\x00"*round(rate*0.08)
+          out=root/"s18.wav"
+          with wave.open(str(out),"wb") as w:
+           w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate)
+           w.writeframes(frames[0]+silence+frames[1])
+          with wave.open(str(out),"rb") as w:
+           duration=w.getnframes()/rate
+          assert 1.0<duration<8.0,duration
+          (root/"qa.json").write_text(json.dumps({"text":full,"model":"Gemini TTS","duration":duration,"method":"2 adjacent pieces, exact unmodified full script text"},ensure_ascii=False,indent=2)+chr(10))
+          print("s18 complete",duration,"s",flush=True)
+          
+          PY
+      - name: Upload final s18 WAV
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-yulinggao-s18-gemini-split
+          path: voice_outputs/s18_fallback/
+          retention-days: 30
+          if-no-files-found: warn
