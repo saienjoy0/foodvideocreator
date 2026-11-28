@@ -1,0 +1,289 @@
+name: TIC Yulinggao 08G Multi Gemini TTS
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-yulinggao-08g-multimodel-resume-20261129.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tic-yulinggao-20261129-multimodel-v5
+  cancel-in-progress: false
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STEM: tic_yulinggao_20261129_08g_multi_v5
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata as m; assert m.version("google-genai") == "2.25.0"'
+      - name: Check single configured Gemini key
+        shell: bash
+        run: |
+          test -n "${GEMINI_API_KEY:-}" || { echo "GEMINI_API_KEY is not set"; exit 2; }
+          echo "One GitHub Secret is configured; key value will not be displayed"
+      - name: Fail fast on exhausted monthly spend cap
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('scripts/run_voice_batch.py')
+          src=p.read_text(encoding='utf-8')
+          mark='            if is_rate_limit(err):\\n'
+          mark=mark.replace('\\n','\n')
+          assert src.count(mark)==1
+          add=('            if "monthly spending cap" in err.lower():\n'
+               '                print("Gemini monthly spending cap reached; stop without repeated retries", flush=True)\n'
+               '                save(push=False)\n'
+               '                raise SystemExit(3)\n')
+          p.write_text(src.replace(mark,add+mark),encoding='utf-8')
+          PY
+      - name: Prepare exact approved 20-line voice request
+        run: |
+          mkdir -p voice_batches "voice_outputs/$STEM"
+          cat > "voice_batches/$STEM.json" <<'APPROVED_JSON'
+          {
+            "profile": {
+              "model": "gemini-2.5-flash-lite-preview-tts",
+              "voice_name": "Puck",
+              "style": "成人男性、力強く熱血系でエネルギッシュだが過剰に叫ばず、聞き取りやすい自然な日本語の料理ナレーション。口先の過剰な演技や感嘆詞を入れず、映像の変化を落ち着きと芯のある抑揚で伝える。決して早口にせず、尺合わせの倍速・強制高速化を一切しない。各文を自然な速度で発音し、間を取り、読み上げるのは以下の本文だけ。句読点、語順、文章、数字を変更・追加・省略しない。"
+            },
+            "lines": [
+              {
+                "id": "s01",
+                "text": "この白い果肉、3日後には真っ黒なペーストになる。"
+              },
+              {
+                "id": "s02",
+                "text": "中国の薬膳ペースト、玉霊膏。甘い果物リュウガンの皮と種を取り、果肉だけを残す。"
+              },
+              {
+                "id": "s03",
+                "text": "果肉を竹ざるに並べて、火を通す。"
+              },
+              {
+                "id": "s04",
+                "text": "もうひとつの材料は西洋人参。掘り出した根の土を水で洗い落とす。"
+              },
+              {
+                "id": "s05",
+                "text": "先に火を通したリュウガンは、こんな飴色に変わっている。"
+              },
+              {
+                "id": "s06",
+                "text": "西洋人参は薄く切って乾かす。水分を抜けば、粉にしやすい。"
+              },
+              {
+                "id": "s07",
+                "text": "乾いた根をつき砕き、石臼で細かな粉に。"
+              },
+              {
+                "id": "s08",
+                "text": "配合はリュウガン10に対して、西洋人参1。少しずつ粉を果肉にまぶす。"
+              },
+              {
+                "id": "s09",
+                "text": "混ぜた材料を小皿に分け、布で覆う。"
+              },
+              {
+                "id": "s10",
+                "text": "紫米も用意し、蒸し器を重ねる。ここからが一番時間のかかる工程。"
+              },
+              {
+                "id": "s11",
+                "text": "72時間。3日かけてじっくり蒸す。"
+              },
+              {
+                "id": "s12",
+                "text": "2日目。赤茶色だった果肉は、さらに濃い茶色へ。"
+              },
+              {
+                "id": "s13",
+                "text": "焦げたんじゃない。果肉の糖とアミノ酸が熱で反応して、色が変わる。"
+              },
+              {
+                "id": "s14",
+                "text": "3日目には、ひと粒ずつだった果肉が、黒くねっとりしたペーストに。"
+              },
+              {
+                "id": "s15",
+                "text": "これが玉霊膏。"
+              },
+              {
+                "id": "s16",
+                "text": "最後は丸い果物の中をくり抜いて、器代わりにする。"
+              },
+              {
+                "id": "s17",
+                "text": "白キクラゲ、クコの実、ナツメ、黄色い氷砂糖を入れる。"
+              },
+              {
+                "id": "s18",
+                "text": "作っておいた玉霊膏を加え、水を注ぐ。"
+              },
+              {
+                "id": "s19",
+                "text": "あとは、もう1時間蒸すだけ。"
+              },
+              {
+                "id": "s20",
+                "text": "黒いペーストが、果物の器で温かいデザートになった。"
+              }
+            ]
+          }
+          APPROVED_JSON
+          python3 - <<'PY'
+          import json, hashlib, os
+          from pathlib import Path
+          req=json.loads(Path("voice_batches/"+os.environ["STEM"]+".json").read_text())
+          lines=req['lines']
+          assert len(lines)==20
+          assert [x["id"] for x in lines] == [f"s{i:02d}" for i in range(1,21)]
+          assert req["profile"]["voice_name"]=="Puck"
+          assert req["profile"]["model"]=="gemini-2.5-flash-lite-preview-tts"
+          transcript="\n".join(x["text"] for x in lines)
+          sha=hashlib.sha256(transcript.encode("utf-8")).hexdigest()
+          print("Approved transcript SHA256:",sha)
+          assert sha=="05529a393f2fc88e19f11349b3ac7ae3a64063d09df0fad464359cd72ec5c549"
+          PY
+      - name: Restore eight verified WAV segments from preceding Gemini 2.5 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p "voice_outputs/$STEM"
+          gh run download 46169892093 -R saienjoy0/foodvideocreator -n gemini-voice-batch-tic_yulinggao_20261129_08g_gemini25_v3 -D "voice_outputs/$STEM"
+          python3 - <<'PY'
+          import wave,json,os
+          from pathlib import Path
+          root=Path("voice_outputs")/os.environ["STEM"]
+          clips=sorted(root.glob('s??.wav'))
+          assert {p.stem for p in clips}=={'s01','s02','s03','s04','s05','s06','s08','s09'}, [p.name for p in clips]
+          result={}
+          for file in clips:
+            with wave.open(str(file),'rb') as w:
+              assert w.getnframes()>0
+              result[file.stem]=round(w.getnframes()/w.getframerate(),3)
+          (root/"manifest.json").write_text(json.dumps(result,indent=2)+chr(10),encoding="utf-8")
+          print("Recovered",len(result),"approved Gemini WAV clips")
+          PY
+      - name: Generate missing WAV with alternate Gemini TTS models
+        shell: bash
+        timeout-minutes: 75
+        run: |
+          set -o pipefail
+          .venv/bin/python -u - <<'PY' 2>&1 | tee "voice_outputs/$STEM/run.log"
+          import os,json,subprocess,time,wave
+          from pathlib import Path
+          root=Path("voice_outputs")/os.environ["STEM"]
+          req=json.loads((Path("voice_batches")/(os.environ["STEM"]+".json")).read_text())
+          lines=req["lines"]
+          models=["gemini-2.5-flash-lite-preview-tts","gemini-3.1-flash-tts-preview","gemini-3.8-flash-lite-tts","gemini-3.8-flash-tts"]
+          manifest=json.loads((root/"manifest.json").read_text())
+          details={k:{"model":"gemini-2.5-flash-preview-tts","duration":v} for k,v in manifest.items()}
+          errors={}
+          banned=set()
+          cooldown={}
+          preferred=None
+          def save():
+            (root/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+chr(10))
+            (root/"model_details.json").write_text(json.dumps(details,ensure_ascii=False,indent=2)+chr(10))
+            (root/"failed.json").write_text(json.dumps(errors,ensure_ascii=False,indent=2)+chr(10))
+          for i,item in enumerate(lines):
+            lid=item["id"]
+            wav=root/(lid+".wav")
+            if lid in manifest and wav.exists(): continue
+            ok=False
+            for round_num in range(2):
+              choices=([preferred] if preferred and preferred not in banned else [])+[m for m in models if m!=preferred]
+              for model in choices:
+                if model in banned or cooldown.get(model,0)>time.monotonic(): continue
+                payload={"text":item["text"],"profile":dict(req["profile"],model=model),"output_path":str(wav.resolve())}
+                try:
+                  p=subprocess.run([".venv/bin/python","examples/gemini_voice_command.py"],input=json.dumps(payload,ensure_ascii=False),text=True,capture_output=True,timeout=75)
+                  err=p.stderr or ""
+                except subprocess.TimeoutExpired:
+                  p=None;err="TIMEOUT"
+                if p and p.returncode==0 and wav.exists() and wav.stat().st_size>1000:
+                  with wave.open(str(wav),"rb") as w:
+                    duration=round(w.getnframes()/w.getframerate(),3)
+                  manifest[lid]=duration
+                  details[lid]={"model":model,"duration":duration}
+                  errors.pop(lid,None)
+                  preferred=model
+                  ok=True
+                  print("OK",i+1,"/20",lid,model,duration,flush=True)
+                  save()
+                  time.sleep(10)
+                  break
+                reason="DAILY" if "GenerateRequestsPerDay" in err or "monthly spending cap" in err.lower() else "INVALID" if "API_KEY_INVALID" in err else "429" if "429" in err or "RESOURCE_EXHAUSTED" in err else "TIMEOUT" if err=="TIMEOUT" else "OTHER"
+                print("UNAVAILABLE",lid,model,reason,flush=True)
+                errors[lid]=reason+" "+model
+                if reason in ("DAILY","INVALID") or "404" in err or "not found" in err.lower():
+                  banned.add(model)
+                elif reason=="429":cooldown[model]=time.monotonic()+35
+                else:cooldown[model]=time.monotonic()+10
+                if reason=="INVALID":
+                  save()
+                  raise SystemExit("API key invalid")
+              if ok or banned.issuperset(models):break
+              if round_num==0:
+                pending=[x-time.monotonic() for m,x in cooldown.items() if m not in banned and x>time.monotonic()]
+                if pending:time.sleep(min(36,max(0,min(pending)+1)))
+            if not ok:print("MISSING",lid,errors.get(lid,"no model available"),flush=True)
+            save()
+          print("TOTAL",len(manifest),"/20",flush=True)
+          if len(manifest)!=20:raise SystemExit("Only "+str(len(manifest))+" of 20 audio clips ready")
+          PY
+      - name: Validate all 20 WAV and manifest
+        run: |
+          python3 - <<'PY'
+          import json,os,wave
+          from pathlib import Path
+          root=Path("voice_outputs")/os.environ["STEM"]
+          manifest=json.loads((root/"manifest.json").read_text())
+          failures=json.loads((root/"failed.json").read_text())
+          assert not failures, failures
+          assert len(manifest)==20, manifest
+          for i in range(1,21):
+            lid=f"s{i:02d}"
+            assert lid in manifest
+            with wave.open(str(root/(lid+".wav")),'rb') as f:
+              assert f.getnframes()>0 and f.getframerate()>=16000
+          print("QA all twenty WAV segments present",sum(manifest.values()),"seconds total")
+          PY
+      - name: Upload WAV segments artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-voice-batch-tic_yulinggao_20261129_08g_multi_v5
+          path: voice_outputs/tic_yulinggao_20261129_08g_multi_v5/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Publish clips to dedicated output branch for retrieval
+        if: always()
+        shell: bash
+        env:
+          PUSH_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          set -euo pipefail
+          OUT="voice_outputs/$STEM"
+          test -d "$OUT" || exit 0
+          TMP="$(mktemp -d)"
+          cp -a "$OUT"/. "$TMP"/
+          cd "$TMP"
+          git init -q -b p
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -q -m "voices: $STEM [skip ci]"
+          git push -q -f "$PUSH_URL" "HEAD:refs/heads/voice-out/$STEM"
