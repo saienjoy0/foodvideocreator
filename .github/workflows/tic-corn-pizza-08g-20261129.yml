@@ -1,0 +1,87 @@
+name: TIC Corn Pizza 08G SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-corn-pizza-08g-20261129.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record run ID
+        run: |
+          mkdir -p voice_batches
+          printf '{"run_id":%s,"status":"running"}\n' "$GITHUB_RUN_ID" > voice_batches/tic_corn_pizza_08g_latest_run.json
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add voice_batches/tic_corn_pizza_08g_latest_run.json
+          git commit -m 'Track corn pizza TTS run [skip ci]'
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Install exact SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Generate approved narration at natural speed
+        run: |
+          test -n "$GEMINI_API_KEY"
+          .venv/bin/python -u - <<'PY'
+          import concurrent.futures, json, subprocess, sys, wave, hashlib
+          from pathlib import Path
+          req = {"profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"明るく親しみやすく、聞き取りやすい成人男性の料理紹介ナレーション。自然な会話速度で、早口にせず、明瞭な発音。過剰な絶叫なし。本文だけを一文字も変えずに発声する。gはグラム、℃は度として自然に発音する。"},"lines":[{"id":"c01","text":"コーンピザ。1本分の粒を取る。"},{"id":"c02","text":"卵1個と片栗粉18gを混ぜる。"},{"id":"c03","text":"型に広げ、チーズ50gをのせる。"},{"id":"c04","text":"180℃で25分焼けば、"},{"id":"c05","text":"こんがりコーンピザの完成。"}]}
+          out = Path('voice_outputs/tic_corn_pizza_20261129')
+          out.mkdir(parents=True, exist_ok=True)
+          (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2),encoding='utf-8')
+          def generate(line):
+              path = out/(line['id']+'.wav')
+              errors=[]
+              for model in [req['profile']['model'],'gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+                  try:
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150)
+                      if p.returncode:
+                          err=(p.stderr or p.stdout)[-500:]
+                          errors.append(err)
+                          if 'API_KEY_INVALID' in err or 'monthly spending cap' in err: break
+                          continue
+                      with wave.open(str(path),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          n=w.getnframes()
+                          assert n>4800 and len(w.readframes(n))==2*n
+                      result=dict(line,model=model,seconds=n/24000,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                      print('OK',result,flush=True)
+                      return result
+                  except Exception as exc:
+                      errors.append(str(exc))
+              if path.exists(): path.unlink()
+              print('FAILED',line['id'],errors,flush=True)
+              return dict(line,errors=errors)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results=list(pool.map(generate,req['lines']))
+          (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+          if any('errors' in r for r in results): raise SystemExit(1)
+          PY
+      - name: Upload WAVs and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-voice-corn-pizza-${{ github.run_id }}
+          path: voice_outputs/tic_corn_pizza_20261129/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Record final status
+        if: always()
+        run: |
+          printf '{"run_id":%s,"status":"%s"}\n' "$GITHUB_RUN_ID" '${{ job.status }}' > voice_batches/tic_corn_pizza_08g_latest_run.json
+          git add voice_batches/tic_corn_pizza_08g_latest_run.json
+          git commit -m 'Record corn pizza TTS status [skip ci]' || true
+          git pull --rebase origin main
+          git push origin HEAD:main
