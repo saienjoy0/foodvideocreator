@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Resume Gemini WAV generation for the approved acorn tofu narration."""
+"""Resume the approved 19-line acorn TTS job without regenerating saved valid WAVs.
+Uses a bounded three-worker pool to avoid one API timeout blocking all other lines.
+"""
 from __future__ import annotations
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -16,72 +19,89 @@ req = json.loads(REQ.read_text(encoding='utf-8'))
 assert len(req['lines']) == 19
 assert req['profile']['voice_name'] == 'Puck'
 assert req['profile']['model'] == 'gemini-3.8-flash-tts'
-assert os.environ.get('GEMINI_API_KEY', '').strip(), 'Gemini key is missing'
-manifest = {}
-failed = {}
-def valid_wav(path: Path):
-    if not path.is_file() or path.stat().st_size <= 1000:
+assert os.environ.get('GEMINI_API_KEY', '').strip(), 'Missing GEMINI_API_KEY'
+
+def valid_wav(path):
+    if not path.is_file() or path.stat().st_size < 2000:
         return None
     try:
-        with wave.open(str(path), 'rb') as wav:
-            if wav.getnchannels() != 1 or wav.getsampwidth() != 2 or wav.getframerate() != 24000:
+        with wave.open(str(path), 'rb') as f:
+            if (f.getnchannels(), f.getsampwidth(), f.getframerate()) != (1, 2, 24000):
                 return None
-            duration = wav.getnframes() / wav.getframerate()
-            return round(duration, 3) if duration > 0.2 else None
+            n = f.getnframes()
+            if n < 4800 or len(f.readframes(n)) != 2 * n:
+                return None
+            return round(n / 24000, 3)
     except (OSError, EOFError, wave.Error):
         return None
+
+manifest = {}
+failed = {}
+for line in req['lines']:
+    duration = valid_wav(OUT / (line['id'] + '.wav'))
+    if duration is not None:
+        manifest[line['id']] = duration
+        print('REUSED', line['id'], duration, flush=True)
+
 def save():
     (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     (OUT / 'failed.json').write_text(json.dumps(failed, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-for line in req['lines']:
+
+save()
+
+def make_one(line):
     lid = line['id']
     path = OUT / (lid + '.wav')
-    duration = valid_wav(path)
-    if duration is not None:
-        manifest[lid] = duration
-        print(f'reuse {lid} {duration}s', flush=True)
-    elif path.is_file():
-        path.unlink()
-save()
-for i, line in enumerate(req['lines'], 1):
-    lid, spoken_text = line['id'], line['text']
-    if lid in manifest:
-        continue
-    error = 'no attempt made'
-    for attempt, model in enumerate(('gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'), 1):
-        provider_req = {'text': spoken_text,
-                        'output_path': str((OUT / (lid + '.wav')).resolve()),
-                        'profile': dict(req['profile'], model=model)}
+    last_error = 'not attempted'
+    # Primary proven voice first; faster Lite fallback keeps the same Puck direction and exact text.
+    for model in ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']:
+        if valid_wav(path):
+            return lid, valid_wav(path), None
+        if path.exists():
+            path.unlink()
+        provider_req = {
+            'text': line['text'],
+            'output_path': str(path.resolve()),
+            'profile': dict(req['profile'], model=model),
+        }
         try:
-            p = subprocess.run([sys.executable, 'examples/gemini_voice_command.py'],
-                               input=json.dumps(provider_req, ensure_ascii=False),
-                               text=True, capture_output=True, timeout=65)
+            process = subprocess.run(
+                [sys.executable, 'examples/gemini_voice_command.py'],
+                input=json.dumps(provider_req, ensure_ascii=False),
+                capture_output=True, text=True, timeout=150,
+            )
         except subprocess.TimeoutExpired:
-            error = f'{model} timeout 65s'
-            print(f'timeout {lid} attempt={attempt} model={model}', flush=True)
+            last_error = f'{model}: 150s timeout'
+            print('TIMEOUT', lid, model, flush=True)
             continue
-        if p.returncode == 0:
-            duration = valid_wav(OUT / (lid + '.wav'))
-            if duration is not None:
-                manifest[lid] = duration
-                failed.pop(lid, None)
-                print(f'OK {i}/19 {lid}: {duration}s model={model}', flush=True)
-                save()
-                break
-            error = 'unexpected WAV properties'
+        if process.returncode == 0:
+            seconds = valid_wav(path)
+            if seconds:
+                print('OK', lid, model, seconds, flush=True)
+                return lid, seconds, None
+            last_error = f'{model}: invalid WAV'
         else:
-            error = (p.stderr or p.stdout or 'TTS provider failed')[-600:]
-            print(f'failed {lid} attempt={attempt} model={model}: {error[-180:]}', flush=True)
-            if 'API_KEY_INVALID' in error or 'monthly spending cap' in error:
-                failed[lid] = error
-                save()
-                print(f'FATAL credential/spending-cap error, {len(manifest)}/19 done', flush=True)
-                raise SystemExit(1)
-        time.sleep(2)
-    else:
-        failed[lid] = error
-        print(f'EXHAUSTED {lid}', flush=True)
-    save()
-print(f'FINAL {len(manifest)}/19 valid WAVs; missing {len(failed)}', flush=True)
+            last_error = (process.stderr or process.stdout or 'provider failed')[-500:]
+            print('ERROR', lid, model, last_error[-150:], flush=True)
+            if 'API_KEY_INVALID' in last_error or 'monthly spending cap' in last_error:
+                return lid, None, 'FATAL: ' + last_error
+        time.sleep(3)
+    return lid, None, last_error
+
+remaining = [line for line in req['lines'] if line['id'] not in manifest]
+print(f'BATCH: {len(manifest)} already valid; {len(remaining)} missing', flush=True)
+fatal = False
+with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    futures = [pool.submit(make_one, line) for line in remaining]
+    for future in concurrent.futures.as_completed(futures):
+        lid, duration, error = future.result()
+        if duration:
+            manifest[lid] = duration
+        else:
+            failed[lid] = error
+            if error and error.startswith('FATAL:'):
+                fatal = True
+        save()
+print(f'FINISHED: {len(manifest)}/19; {len(failed)} failed; fatal={fatal}', flush=True)
 if len(manifest) != 19:
     raise SystemExit(1)
