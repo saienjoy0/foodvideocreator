@@ -1,0 +1,131 @@
+name: TIC Peanut Cracker 08G Rescue Missing Three
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-peanut-cracker-08g-rescue-20261129.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthesize_missing_line:
+    name: Gemini TTS ${{ matrix.line_id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        line_id: [s02, s03, s04]
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      LINE_ID: ${{ matrix.line_id }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install known Gemini SDK
+        run: python -m pip install -q 'google-genai==2.25.0'
+      - name: Generate exactly one approved line and save per-line artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import wave
+
+          approved = {
+              "s01": "中国のピーナッツ揚げせんべい！",
+              "s02": "米粉と小麦粉を水と塩で溶く",
+              "s03": "落花生を混ぜておたまで油へ！",
+              "s04": "こんがり揚げれば香ばしいおやつ！",
+          }
+          src = Path("voice_batches/tic_peanut_cracker_20261122_v1.json")
+          request = json.loads(src.read_text(encoding="utf-8"))
+          assert [(v["id"], v["text"]) for v in request["lines"]] == list(approved.items()), "Approved dialogue mismatch"
+          line_id = os.environ["LINE_ID"]
+          assert line_id in ("s02", "s03", "s04")
+          assert os.environ.get("GEMINI_API_KEY", "").strip(), "Gemini API key missing"
+          output_dir = Path("voice_outputs/tic_peanut_cracker_20261129_rescue") / line_id
+          output_dir.mkdir(parents=True, exist_ok=True)
+          wav_file = output_dir / (line_id + ".wav")
+          profile = request["profile"]
+          assert profile["voice_name"] == "Puck"
+          # Preserve the same script, voice and speech style; only vary API model on failure.
+          models = [
+              profile["model"],
+              "gemini-3.1-flash-tts-preview",
+              "gemini-2.5-flash-preview-tts",
+              "gemini-3.8-flash-lite-tts",
+          ]
+          failures = []
+          for model in dict.fromkeys(models):
+              provider_req = {
+                  "text": approved[line_id],
+                  "output_path": str(wav_file.resolve()),
+                  "profile": dict(profile, model=model),
+              }
+              print("ATTEMPT", line_id, "model", model, flush=True)
+              try:
+                  proc = subprocess.run(
+                      [sys.executable, "examples/gemini_voice_command.py"],
+                      input=json.dumps(provider_req, ensure_ascii=False),
+                      text=True, capture_output=True, timeout=135,
+                  )
+              except subprocess.TimeoutExpired:
+                  failures.append({"model": model, "failure": "timeout 135s"})
+                  print("TIMEOUT", line_id, model, flush=True)
+                  continue
+              if proc.returncode:
+                  error = (proc.stderr or proc.stdout or "unknown")[-600:]
+                  failures.append({"model": model, "failure": error})
+                  print("FAILED", line_id, model, error[-200:], flush=True)
+                  continue
+              if not wav_file.exists() or wav_file.stat().st_size < 2000:
+                  failures.append({"model": model, "failure": "missing or empty WAV"})
+                  continue
+              try:
+                  with wave.open(str(wav_file), "rb") as wf:
+                      duration = wf.getnframes() / wf.getframerate()
+                      rate = wf.getframerate()
+                      channels = wf.getnchannels()
+                  assert duration > 0.4 and channels in (1,2)
+              except Exception as exc:
+                  failures.append({"model": model, "failure": "bad WAV: " + str(exc)})
+                  wav_file.unlink(missing_ok=True)
+                  continue
+              data = {
+                  "id": line_id,
+                  "approved_text": approved[line_id],
+                  "model": model,
+                  "voice": "Puck",
+                  "duration_sec": round(duration, 6),
+                  "sample_rate": rate,
+                  "channels": channels,
+                  "sha256": hashlib.sha256(wav_file.read_bytes()).hexdigest(),
+                  "status": "success",
+                  "prior_failures": failures,
+              }
+              (output_dir / "manifest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              print("SUCCESS", line_id, model, "duration", round(duration, 3), "bytes", wav_file.stat().st_size, flush=True)
+              break
+          else:
+              (output_dir / "failures.json").write_text(json.dumps(failures, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              print("NO_WAV_FOR", line_id, flush=True)
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-peanut-cracker-rescue-${{ matrix.line_id }}-20261129
+          path: voice_outputs/tic_peanut_cracker_20261129_rescue/${{ matrix.line_id }}/
+          retention-days: 30
+          if-no-files-found: warn
