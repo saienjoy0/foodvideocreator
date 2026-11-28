@@ -1,0 +1,31 @@
+name: TIC Flower Final Missing s07 Retry
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-flower-last-s07-retry.yml'
+permissions:
+  contents: read
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin Gemini SDK
+        run: python -m pip install 'google-genai==2.25.0'
+      - name: Generate final missing approved segment
+        timeout-minutes: 10
+        run: python -u scripts/tic_mohr_flower_missing_lite_08g.py s07
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-flower-last-s07-retry
+          path: tts_flower_missing/
+          if-no-files-found: warn
+          retention-days: 30
