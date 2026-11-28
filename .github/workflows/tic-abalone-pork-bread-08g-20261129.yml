@@ -1,0 +1,62 @@
+name: TIC Abalone Pork Bread 08G SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-abalone-pork-bread-08g-20261129.yml'
+permissions:
+  contents: write
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record run ID
+        run: |
+          mkdir -p voice_outputs/tic-abalone-pork-bread-20261129
+          printf '{"run_id":%s,"status":"running"}\n' "$GITHUB_RUN_ID" > voice_outputs/tic-abalone-pork-bread-20261129/status.json
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add -f voice_outputs/tic-abalone-pork-bread-20261129/status.json
+          git commit -m "Track abalone-pork-bread TTS run $GITHUB_RUN_ID [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Install pinned SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Synthesize approved narration unchanged
+        run: |
+          test -n "$GEMINI_API_KEY"
+          cat > voice_outputs/tic-abalone-pork-bread-20261129/request.json <<'JSON'
+          {"text":"中国では宴席にも登場するごちそう。\nアワビ入りの中国風豚の角煮をパンで包んだ一品だ。","output_path":"voice_outputs/tic-abalone-pork-bread-20261129/narration.wav","profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"成人男性の明るく力強い料理紹介。聞き取りやすい自然な会話速度で、落ち着いた明瞭な発音。過剰に叫ばない。早口にしない。句読点の間は自然に短く。本文だけを一文字も変えずに読む。"}}
+          JSON
+          .venv/bin/python examples/gemini_voice_command.py < voice_outputs/tic-abalone-pork-bread-20261129/request.json > voice_outputs/tic-abalone-pork-bread-20261129/result.json
+          python3 - <<'PY'
+          import wave
+          with wave.open('voice_outputs/tic-abalone-pork-bread-20261129/narration.wav','rb') as f:
+              assert f.getnframes() > 0
+              print('Duration:', f.getnframes()/f.getframerate())
+          PY
+      - name: Upload WAV
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-abalone-pork-bread-${{ github.run_id }}
+          path: voice_outputs/tic-abalone-pork-bread-20261129/
+      - name: Save result and run status
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          printf '{"run_id":%s,"status":"%s"}\n' "$GITHUB_RUN_ID" "$JOB_STATUS" > voice_outputs/tic-abalone-pork-bread-20261129/status.json
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add -f voice_outputs/tic-abalone-pork-bread-20261129/
+          git commit -m "Save abalone-pork-bread TTS result $GITHUB_RUN_ID [skip ci]" || true
+          git pull --rebase origin main
+          git push origin HEAD:main
