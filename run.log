@@ -1,0 +1,27 @@
+keys: 1
+all keys limited, wait 40s (s02)
+ok 2/20 s02 8.85s key#1
+ok 3/20 s03 3.49s key#1
+all keys limited, wait 40s (s04)
+all keys limited, wait 40s (s04)
+all keys limited, wait 40s (s04)
+all keys limited, wait 40s (s04)
+ok 4/20 s04 6.29s key#1
+all keys limited, wait 40s (s05)
+ok 5/20 s05 4.65s key#1
+ok 6/20 s06 6.49s key#1
+all keys limited, wait 40s (s07)
+all keys limited, wait 40s (s07)
+all keys limited, wait 40s (s07)
+all keys limited, wait 40s (s07)
+all keys limited, wait 40s (s07)
+all keys limited, wait 40s (s07)
+all keys limited, wait 40s (s07)
+FAILED s07: age.googleapis.com/generate_content_free_tier_requests', 'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', 'quotaDimensions': {'model': 'gemini-2.5-flash-tts', 'location': 'global'}, 'quotaValue': '10'}]}, {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '52216s'}]}}
+ok 8/20 s08 8.77s key#1
+all keys limited, wait 40s (s09)
+all keys limited, wait 40s (s09)
+ok 9/20 s09 3.57s key#1
+all keys limited, wait 40s (s10)
+all keys limited, wait 40s (s10)
+all keys limited, wait 40s (s10)
