@@ -32,11 +32,8 @@ def load_keys() -> list[str]:
     found = KEY_PATTERN.findall(raw)
     keys = list(dict.fromkeys(found))
     print(f"Parsed individual API keys: {len(keys)}", flush=True)
-    if len(keys) < 2:
-        raise RuntimeError(
-            "Fewer than two individual Google API keys found in the combined "
-            "GitHub Secret; will not repeat requests using an invalid combined value"
-        )
+    if not keys:
+        raise RuntimeError("No Google API key was found in the GitHub Secrets")
     return keys
 
 def error_kind(stderr: str) -> str:
