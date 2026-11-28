@@ -1,0 +1,69 @@
+name: TIC Purple Flatbread 08G Gemini Lite Remaining 17
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-purple-flatbread-08g-lite-remaining17-20261129.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tic-purple-flatbread-08g-lite-remaining17-unique
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q 'google-genai==2.25.0'
+      - name: Generate approved lines s02-s18 with confirmed Puck Gemini Flash Lite
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import json,os,pathlib,subprocess,sys,wave,time,hashlib
+          data=json.loads(pathlib.Path('voice_batches/purple_yam_flatbread_20261122_08g_18.json').read_text(encoding='utf8'))
+          assert len(data['lines'])==18 and data['profile']['voice_name']=='Puck'
+          profile=dict(data['profile']);profile['model']='gemini-3.8-flash-lite-tts'
+          dest=pathlib.Path('purple_flatbread_lite_remaining17');dest.mkdir(exist_ok=True)
+          manifest={'model':profile['model'],'voice':'Puck','sdk':'google-genai==2.25.0','script_sha256':hashlib.sha256('\\n'.join(x['text'] for x in data['lines']).encode()).hexdigest(),'segments':[]}
+          (dest/'approved_request.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf8')
+          for line in data['lines'][1:]:
+            wid=line['id'];wav=dest/(wid+'.wav')
+            for attempt in range(1,7):
+              payload={'text':line['text'],'profile':profile,'output_path':str(wav.resolve())}
+              try:
+                p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps(payload,ensure_ascii=False),text=True,capture_output=True,timeout=38)
+                if p.returncode==0 and wav.exists() and wav.stat().st_size>1000:
+                  with wave.open(str(wav),'rb') as w: dur=w.getnframes()/w.getframerate()
+                  manifest['segments'].append({'id':wid,'text':line['text'],'duration':round(dur,3),'wav':wav.name})
+                  (dest/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf8')
+                  print('OK',wid,round(dur,3),'seconds',flush=True)
+                  break
+                err=p.stderr or ''
+                reason='INVALID' if 'API_KEY_INVALID' in err else 'SPENDING_CAP' if 'monthly spending cap' in err else '429' if '429' in err else 'OTHER'
+              except subprocess.TimeoutExpired:reason='TIMEOUT'
+              print('RETRY',wid,attempt,reason,flush=True)
+              if reason in ('INVALID','SPENDING_CAP'):break
+              time.sleep(min(65,15+attempt*10))
+            else:
+              (dest/'failure.json').write_text(json.dumps({'id':wid,'reason':reason,'generated':len(manifest['segments'])}),encoding='utf8')
+              sys.exit('Gemini failed '+wid)
+            if not wav.exists() or wav.stat().st_size<=1000:
+              (dest/'failure.json').write_text(json.dumps({'id':wid,'reason':reason,'generated':len(manifest['segments'])}),encoding='utf8')
+              sys.exit('Gemini blocked '+wid)
+            time.sleep(9)
+          print('ALL REMAINING 17 WAVS OBTAINED',flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-purple-flatbread-gemini-lite-remaining17
+          path: purple_flatbread_lite_remaining17/
+          retention-days: 30
