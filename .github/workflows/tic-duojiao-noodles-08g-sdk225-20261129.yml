@@ -1,0 +1,67 @@
+name: TIC Duojiao Noodles 08G Natural SDK225
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-duojiao-noodles-08g-sdk225-20261129.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        segment: [1, 2, 3, 4, 5, 6, 7]
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      SEGMENT: ${{ matrix.segment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'google-genai==2.25.0'
+      - name: Generate exact approved line at natural pace
+        run: |
+          python -u - <<'PY'
+          import json, os, subprocess, sys, wave, hashlib
+          from pathlib import Path
+          lines=json.loads(r'''["中国の屋台では、麺4本で1人前。","台に打ち付けて伸ばす、コシの強い麺。","醤油とチキン風味の調味料、唐辛子油を加える。","さらに刻んだ唐辛子をたっぷり。","弾力のある豆腐と、角切りのジャガイモ。","味付け卵も付いて、約290円。","仕上げは味の決め手、ニラ。"]''')
+          i=int(os.environ['SEGMENT'])-1
+          sid=f's{i+1:02}'
+          text=lines[i]
+          out=Path('tts_duojiao')
+          out.mkdir(exist_ok=True)
+          wav=out/f'{sid}.wav'
+          profile={'model':'gemini-3.8-flash-lite-tts','voice_name':'Puck','style':'日本語の屋台料理紹介。明るく親しみやすい成人男性。落ち着いた自然な会話速度で明瞭に、適度に元気よく。早口、絶叫、時間に合わせた高速発話は禁止。本文だけを一字一句そのまま読み、追加、省略、言い換えをしない。'}
+          req={'text':text,'profile':profile,'output_path':str(wav.resolve())}
+          assert os.getenv('GEMINI_API_KEY')
+          for attempt in range(1,4):
+              print(sid,'attempt',attempt,flush=True)
+              try:
+                  p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps(req,ensure_ascii=False),text=True,capture_output=True,timeout=145)
+              except subprocess.TimeoutExpired:
+                  print('timeout',flush=True)
+                  continue
+              if p.returncode==0:
+                  with wave.open(str(wav),'rb') as w:
+                      assert w.getnframes()>0
+                      duration=w.getnframes()/w.getframerate()
+                  (out/f'{sid}.json').write_text(json.dumps({'id':sid,'text':text,'text_sha256':hashlib.sha256(text.encode()).hexdigest(),'duration':duration,'profile':profile,'sdk':'2.25.0','speed_multiplier':1.0},ensure_ascii=False,indent=2),encoding='utf-8')
+                  print('SUCCESS',sid,duration,flush=True)
+                  break
+              print((p.stderr or '')[-1200:],flush=True)
+              if 'API_KEY_INVALID' in p.stderr or 'monthly spending cap' in p.stderr: raise SystemExit('API key unavailable')
+          else:
+              raise SystemExit('generation failed')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tic-duojiao-noodles-s${{ matrix.segment }}
+          path: tts_duojiao/
+          if-no-files-found: error
+          retention-days: 30
