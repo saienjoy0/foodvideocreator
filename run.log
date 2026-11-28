@@ -1,0 +1,14 @@
+keys: 1
+Traceback (most recent call last):
+  File "/home/runner/work/foodvideocreator/foodvideocreator/scripts/run_voice_batch.py", line 129, in <module>
+    main()
+    ~~~~^^
+  File "/home/runner/work/foodvideocreator/foodvideocreator/scripts/run_voice_batch.py", line 54, in main
+    manifest: dict[str, float] = json.loads(man_path.read_text()) if man_path.exists() else {}
+                                 ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 348, in decode
+    raise JSONDecodeError("Extra data", s, end)
+json.decoder.JSONDecodeError: Extra data: line 3 column 2 (char 17)
