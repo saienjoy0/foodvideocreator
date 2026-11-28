@@ -7,6 +7,7 @@ import concurrent.futures
 import json
 import os
 import subprocess
+import threading
 import sys
 import time
 import wave
@@ -48,13 +49,18 @@ def save():
     (OUT / 'failed.json').write_text(json.dumps(failed, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 save()
+stop_for_credentials = threading.Event()
 
 def make_one(line):
     lid = line['id']
+    if stop_for_credentials.is_set():
+        return lid, None, 'FATAL: Gemini credential or spending cap problem on this run'
     path = OUT / (lid + '.wav')
     last_error = 'not attempted'
     # Primary proven voice first; faster Lite fallback keeps the same Puck direction and exact text.
-    for model in ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']:
+    for model in ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts']:
+        if stop_for_credentials.is_set():
+            return lid, None, 'FATAL: Gemini credential or spending cap problem on this run'
         if valid_wav(path):
             return lid, valid_wav(path), None
         if path.exists():
@@ -68,7 +74,7 @@ def make_one(line):
             process = subprocess.run(
                 [sys.executable, 'examples/gemini_voice_command.py'],
                 input=json.dumps(provider_req, ensure_ascii=False),
-                capture_output=True, text=True, timeout=150,
+                capture_output=True, text=True, timeout=90 if model == 'gemini-2.5-flash-preview-tts' else 150,
             )
         except subprocess.TimeoutExpired:
             last_error = f'{model}: 150s timeout'
@@ -84,6 +90,7 @@ def make_one(line):
             last_error = (process.stderr or process.stdout or 'provider failed')[-500:]
             print('ERROR', lid, model, last_error[-150:], flush=True)
             if 'API_KEY_INVALID' in last_error or 'monthly spending cap' in last_error:
+                stop_for_credentials.set()
                 return lid, None, 'FATAL: ' + last_error
         time.sleep(3)
     return lid, None, last_error
