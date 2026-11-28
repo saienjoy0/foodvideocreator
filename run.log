@@ -1,0 +1,25 @@
+UNAVAILABLE s07 gemini-2.5-flash-lite-preview-tts OTHER
+OK 7 /20 s07 gemini-3.1-flash-tts-preview 4.56
+OK 10 /20 s10 gemini-3.1-flash-tts-preview 6.08
+OK 11 /20 s11 gemini-3.1-flash-tts-preview 4.88
+OK 12 /20 s12 gemini-3.1-flash-tts-preview 5.36
+OK 13 /20 s13 gemini-3.1-flash-tts-preview 6.12
+UNAVAILABLE s14 gemini-3.1-flash-tts-preview TIMEOUT
+OK 14 /20 s14 gemini-3.8-flash-lite-tts 5.43
+UNAVAILABLE s15 gemini-3.8-flash-lite-tts TIMEOUT
+OK 15 /20 s15 gemini-3.1-flash-tts-preview 2.4
+UNAVAILABLE s16 gemini-3.1-flash-tts-preview TIMEOUT
+OK 16 /20 s16 gemini-3.8-flash-lite-tts 4.68
+OK 17 /20 s17 gemini-3.8-flash-lite-tts 5.25
+UNAVAILABLE s18 gemini-3.8-flash-lite-tts TIMEOUT
+UNAVAILABLE s18 gemini-3.1-flash-tts-preview TIMEOUT
+UNAVAILABLE s18 gemini-3.8-flash-tts TIMEOUT
+UNAVAILABLE s18 gemini-3.8-flash-lite-tts TIMEOUT
+UNAVAILABLE s18 gemini-3.1-flash-tts-preview TIMEOUT
+UNAVAILABLE s18 gemini-3.8-flash-tts TIMEOUT
+MISSING s18 TIMEOUT gemini-3.8-flash-tts
+UNAVAILABLE s19 gemini-3.8-flash-lite-tts TIMEOUT
+OK 19 /20 s19 gemini-3.1-flash-tts-preview 2.64
+OK 20 /20 s20 gemini-3.1-flash-tts-preview 5.24
+TOTAL 19 /20
+Only 19 of 20 audio clips ready

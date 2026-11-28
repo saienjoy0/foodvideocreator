@@ -1,0 +1,78 @@
+{
+  "s01": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 4.931
+  },
+  "s02": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 8.851
+  },
+  "s03": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 3.491
+  },
+  "s04": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 6.291
+  },
+  "s05": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 4.651
+  },
+  "s06": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 6.491
+  },
+  "s08": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 8.771
+  },
+  "s09": {
+    "model": "gemini-2.5-flash-preview-tts",
+    "duration": 3.571
+  },
+  "s07": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 4.56
+  },
+  "s10": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 6.08
+  },
+  "s11": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 4.88
+  },
+  "s12": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 5.36
+  },
+  "s13": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 6.12
+  },
+  "s14": {
+    "model": "gemini-3.8-flash-lite-tts",
+    "duration": 5.43
+  },
+  "s15": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 2.4
+  },
+  "s16": {
+    "model": "gemini-3.8-flash-lite-tts",
+    "duration": 4.68
+  },
+  "s17": {
+    "model": "gemini-3.8-flash-lite-tts",
+    "duration": 5.25
+  },
+  "s19": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 2.64
+  },
+  "s20": {
+    "model": "gemini-3.1-flash-tts-preview",
+    "duration": 5.24
+  }
+}
