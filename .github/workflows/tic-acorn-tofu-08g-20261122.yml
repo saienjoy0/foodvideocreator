@@ -1,6 +1,9 @@
 name: TIC Acorn Tofu 08G SDK225
 # Retry request 2026-11-29: single GEMINI_API_KEY, approved narration unchanged
 on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
   push:
     branches: [main]
     paths:
@@ -14,7 +17,7 @@ concurrency:
 jobs:
   synthesize:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
@@ -66,6 +69,16 @@ jobs:
           path: voice_outputs/tic_acorn_tofu_20261122_08g_v1/
           if-no-files-found: warn
           retention-days: 30
+      - name: Preserve all recovered WAVs between scheduled attempts
+        if: always()
+        continue-on-error: true
+        run: |
+          git config user.name 'tic-actions'
+          git config user.email 'tic-actions@users.noreply.github.com'
+          git add -f voice_outputs/tic_acorn_tofu_20261122_08g_v1/*.wav voice_outputs/tic_acorn_tofu_20261122_08g_v1/manifest.json || true
+          git commit -m "Save valid acorn Gemini WAVs on run ${GITHUB_RUN_ID} [skip ci]" || true
+          git pull --rebase origin main || true
+          git push origin HEAD:main || true
       - name: Record produced WAV count in run pointer
         if: always()
         continue-on-error: true
@@ -80,5 +93,24 @@ jobs:
           PY
           git add -f voice_batches/tic_acorn_08g_latest_run.json
           git commit -m "Record acorn WAV progress ${GITHUB_RUN_ID} [skip ci]" || true
+          git pull --rebase origin main || true
+          git push origin HEAD:main || true
+      - name: Remove recurring schedule after all 19 audio clips succeed
+        if: success()
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('voice_outputs/tic_acorn_tofu_20261122_08g_v1/manifest.json')
+          if not p.exists() or len(json.loads(p.read_text())) != 19:
+              raise SystemExit('Not complete; keep schedule')
+          wf=Path('.github/workflows/tic-acorn-tofu-08g-20261122.yml')
+          content=wf.read_text()
+          content=content.replace("  schedule:\n    - cron: '7,22,37,52 * * * *'\n", '')
+          wf.write_text(content)
+          PY
+          git add .github/workflows/tic-acorn-tofu-08g-20261122.yml
+          git commit -m "Stop completed acorn Gemini TTS schedule [skip ci]" || true
           git pull --rebase origin main || true
           git push origin HEAD:main || true
