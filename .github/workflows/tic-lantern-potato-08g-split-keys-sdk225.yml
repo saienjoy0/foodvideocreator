@@ -1,0 +1,94 @@
+name: TIC Lantern Potato 08G Split Keys SDK225
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-lantern-potato-08g-split-keys-sdk225.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MULTI_GEMINI_KEYS: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact successful Gemini SDK
+        run: python -m pip install 'google-genai==2.25.0'
+      - name: Generate nine exact approved WAVs using available packed keys
+        shell: bash
+        timeout-minutes: 22
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import hashlib,json,os,pathlib,re,subprocess,sys,wave
+          req=json.loads(pathlib.Path("voice_batches/tic_lantern_potato_20261122_08g_v1.json").read_text(encoding='utf-8'))
+          approved=["ジャガイモが提灯に大変身！","半分にし、箸を敷き、切り落とさず切る。","塩水に20分。","水気を絞り、でんぷんをまぶす。","ソーセージを挟み、爪楊枝で固定。","形が崩れるので、揚げ始めは触らない。","両面きつね色に。","ケチャップと醤油、米酢、砂糖、水を煮詰める。","甘酢だれをかけて完成！"]
+          assert [x['text'] for x in req['lines']]==approved, 'Approved script mismatch'
+          assert req['profile']['voice_name']=='Puck'
+          assert req['profile']['model']=='gemini-3.8-flash-tts'
+          raw=os.environ.get('MULTI_GEMINI_KEYS','')
+          keys=re.findall(r'AIza[0-9A-Za-z_-]{35}',raw)
+          if not keys:
+            try:
+              obj=json.loads(raw)
+              if isinstance(obj,list):
+                keys=[str(s).strip() for s in obj]
+            except (TypeError,ValueError):
+              pass
+          if not keys:
+            keys=[s.strip().strip(chr(34)+chr(39)) for s in re.split(r'[\s,;|]+',raw) if s.strip()]
+            keys=[s.split('=',1)[-1] for s in keys if len(s)>25]
+          keys=list(dict.fromkeys(keys))
+          print('Candidate key count:',len(keys),flush=True)
+          if not keys:
+            raise SystemExit('No Gemini keys available')
+          available=list(enumerate(keys,1))
+          dest=pathlib.Path('voice_outputs/tic_lantern_potato_20261129_splitkeys')
+          dest.mkdir(parents=True,exist_ok=True)
+          manifest={'sdk':'google-genai==2.25.0','model':req['profile']['model'],'voice':req['profile']['voice_name'],'text_sha256':hashlib.sha256('\n'.join(approved).encode('utf8')).hexdigest(),'segments':[]}
+          for line in req['lines']:
+            wav=dest/(line['id']+'.wav')
+            payload={'text':line['text'],'profile':req['profile'],'output_path':str(wav.resolve())}
+            success=False
+            for idx,key in available[:]:
+              env=dict(os.environ,GEMINI_API_KEY=key)
+              env.pop('MULTI_GEMINI_KEYS',None)
+              try:
+                proc=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps(payload,ensure_ascii=False),text=True,capture_output=True,env=env,timeout=130)
+              except subprocess.TimeoutExpired:
+                print('Timeout key index',idx,'line',line['id'],flush=True)
+                continue
+              if proc.returncode==0 and wav.exists() and wav.stat().st_size>1000:
+                with wave.open(str(wav),'rb') as w:
+                  dur=w.getnframes()/w.getframerate()
+                  rate=w.getframerate()
+                manifest['segments'].append({'id':line['id'],'text':line['text'],'file':wav.name,'duration':round(dur,6),'sample_rate':rate})
+                print('OK',line['id'],round(dur,3),'s using key index',idx,flush=True)
+                available=[(idx,key)]+[(i,k) for i,k in available if i!=idx]
+                success=True
+                break
+              msg=proc.stderr or ''
+              reason='API_KEY_INVALID' if 'API_KEY_INVALID' in msg else 'MONTHLY_SPEND_CAP' if 'monthly spending cap' in msg else 'RATE_LIMIT' if '429' in msg else 'OTHER'
+              print('Key index',idx,'failed',line['id'],reason,flush=True)
+              if reason in ('API_KEY_INVALID','MONTHLY_SPEND_CAP'):
+                available=[(i,k) for i,k in available if i!=idx]
+            if not success:
+              raise SystemExit('No usable key for line '+line['id'])
+          (dest/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+          assert len(manifest['segments'])==9
+          print('ALL NINE WAVS GENERATED',flush=True)
+          PY
+      - name: Upload nine WAVs and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-lantern-potato-08g-9wav-splitkeys
+          path: voice_outputs/tic_lantern_potato_20261129_splitkeys/
+          if-no-files-found: warn
+          retention-days: 30
