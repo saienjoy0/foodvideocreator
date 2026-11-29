@@ -1,0 +1,105 @@
+name: TIC Fire Pot 08G SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-firepot-08g-sdk225-20261129.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tic-firepot-08g-20261129
+  cancel-in-progress: false
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record exact request and run
+        run: |
+          mkdir -p voice_batches voice_outputs/tic_firepot_20261129
+          cat > voice_outputs/tic_firepot_20261129/request.json <<'JSON'
+          {"profile":{"voice_name":"Puck","style":"日本語の伝統芸能を紹介する成人男性ナレーター。炎の舞に合う力強く印象的な声。自然な会話速度で明瞭に、落ち着いた抑揚で、早口や絶叫や強制高速化は禁止。承認済み本文だけを一字一句そのまま読み、追加、省略、言い換えをしない。"},"lines":[{"id":"s01","text":"火事を防ぐ祈りから生まれたという、中国の火の舞。","start":0,"end":6.4},{"id":"s02","text":"厄払いと幸せを願う。","start":6.6,"end":9.6}]}
+          JSON
+          printf '{"run_id":%s,"status":"running"}\n' "$GITHUB_RUN_ID" > voice_batches/tic_firepot_08g_run.json
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add -f voice_batches/tic_firepot_08g_run.json
+          git commit -m "Track fire pot TTS run $GITHUB_RUN_ID [skip ci]" || true
+          git pull --rebase origin main && git push origin HEAD:main || true
+      - name: Install pinned SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai")=="2.25.0"'
+          test -n "$GEMINI_API_KEY"
+      - name: Generate two exact WAVs
+        run: |
+          .venv/bin/python -u - <<'PY'
+          import json, subprocess, sys, wave, hashlib, time
+          from pathlib import Path
+          out=Path('voice_outputs/tic_firepot_20261129')
+          req=json.loads((out/'request.json').read_text())
+          src=Path('examples/gemini_voice_command.py').read_text()
+          old='client = genai.Client(api_key=api_key)'
+          assert old in src
+          p=out/'provider.py'
+          p.write_text(src.replace(old,'client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000, retry_options=types.HttpRetryOptions(attempts=1)))',1))
+          models=['gemini-2.5-flash-preview-tts','gemini-3.1-flash-tts-preview','gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts']
+          result={}
+          for line in req['lines']:
+              sid=line['id']
+              wav=out/(sid+'.wav')
+              errors=[]
+              for model in models:
+                  wav.unlink(missing_ok=True)
+                  try:
+                      r=subprocess.run([sys.executable,str(p)],input=json.dumps({'text':line['text'],'output_path':str(wav.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),capture_output=True,text=True,timeout=80)
+                      if r.returncode: raise RuntimeError(r.stderr[-2000:])
+                      with wave.open(str(wav),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          n=w.getnframes()
+                          assert n>4800 and len(w.readframes(n))==2*n
+                      duration=n/24000
+                      if duration>line['end']-line['start']+0.5: raise RuntimeError('Audio too long for natural-speed placement: '+str(duration))
+                      result[sid]={'text':line['text'],'text_sha256':hashlib.sha256(line['text'].encode()).hexdigest(),'duration':duration,'model':model,'voice':'Puck','sdk':'2.25.0','speed_multiplier':1.0,'wav_sha256':hashlib.sha256(wav.read_bytes()).hexdigest()}
+                      print('SUCCESS',sid,model,duration,flush=True)
+                      models=[model]+[m for m in models if m!=model]
+                      break
+                  except Exception as e:
+                      errors.append(str(e))
+                      print('ERROR',sid,model,str(e)[-1200:],flush=True)
+                      time.sleep(3)
+              if sid not in result:
+                  wav.unlink(missing_ok=True)
+                  result[sid]={'errors':errors}
+              (out/'manifest.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          p.unlink(missing_ok=True)
+          assert len(result)==2 and all('duration' in v for v in result.values())
+          PY
+      - name: Upload audio
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-firepot-${{ github.run_id }}
+          path: voice_outputs/tic_firepot_20261129/
+          retention-days: 30
+      - name: Record final state
+        if: always()
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path('voice_outputs/tic_firepot_20261129/manifest.json')
+          m=json.loads(p.read_text()) if p.exists() else {}
+          n=sum('duration' in v for v in m.values())
+          Path('voice_batches/tic_firepot_08g_run.json').write_text(json.dumps({'run_id':int(os.environ['GITHUB_RUN_ID']),'wav_count':n,'total':2,'status':'all_wavs_generated' if n==2 else 'partial'}))
+          PY
+          git add -f voice_batches/tic_firepot_08g_run.json voice_outputs/tic_firepot_20261129/manifest.json || true
+          git commit -m "Record fire pot WAV progress $GITHUB_RUN_ID [skip ci]" || true
+          git pull --rebase origin main && git push origin HEAD:main || true
