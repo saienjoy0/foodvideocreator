@@ -1,0 +1,41 @@
+name: TIC Bakudan 09 speech alignment QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-bakudan-09-alignment.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  alignment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46226791358
+          github-token: ${{ github.token }}
+          name: gemini-bakudan-46226791358
+          path: /tmp/bakudan-audio
+      - run: pip install -q faster-whisper
+      - run: |
+          python - <<'PY'
+          from faster_whisper import WhisperModel
+          from pathlib import Path
+          import json
+          m=WhisperModel('small',device='cpu',compute_type='int8')
+          segments,info=m.transcribe('/tmp/bakudan-audio/narration.wav',language='ja',word_timestamps=True,beam_size=5,condition_on_previous_text=False)
+          result=[{'start':s.start,'end':s.end,'text':s.text,'words':[{'start':w.start,'end':w.end,'word':w.word,'probability':w.probability} for w in s.words]} for s in segments]
+          p=Path('voice_outputs/tic-bakudan-20261129/alignment.json')
+          p.write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          print(p.read_text())
+          PY
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add -f voice_outputs/tic-bakudan-20261129/alignment.json
+          git commit -m "Record independent bakudan speech alignment [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
