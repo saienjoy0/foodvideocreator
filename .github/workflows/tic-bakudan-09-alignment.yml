@@ -27,8 +27,11 @@ jobs:
           from pathlib import Path
           import json
           m=WhisperModel('small',device='cpu',compute_type='int8')
-          import numpy as np, subprocess
-          audio=np.frombuffer(subprocess.check_output(['ffmpeg','-v','error','-i','/tmp/bakudan-audio/narration.wav','-f','f32le','-ac','1','-ar','16000','-']),dtype=np.float32)
+          import numpy as np, wave
+          with wave.open('/tmp/bakudan-audio/narration.wav','rb') as w:
+              rate=w.getframerate(); channels=w.getnchannels(); assert w.getsampwidth()==2
+              samples=np.frombuffer(w.readframes(w.getnframes()),dtype='<i2').astype(np.float32).reshape(-1,channels).mean(axis=1)/32768
+          audio=np.interp(np.arange(int(len(samples)*16000/rate))*rate/16000,np.arange(len(samples)),samples).astype(np.float32)
           segments,info=m.transcribe(audio,language='ja',word_timestamps=True,beam_size=5,condition_on_previous_text=False)
           result=[{'start':s.start,'end':s.end,'text':s.text,'words':[{'start':w.start,'end':w.end,'word':w.word,'probability':w.probability} for w in s.words]} for s in segments]
           p=Path('voice_outputs/tic-bakudan-20261129/alignment.json')
