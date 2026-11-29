@@ -1,0 +1,82 @@
+keys: 1
+timeout a01 #1
+timeout a01 #2
+timeout a01 #3
+timeout a01 #4
+timeout a01 #5
+timeout a01 #6
+timeout a01 #7
+FAILED a01: timeout 180s
+timeout a02 #1
+timeout a02 #2
+timeout a02 #3
+timeout a02 #4
+timeout a02 #5
+timeout a02 #6
+timeout a02 #7
+FAILED a02: timeout 180s
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+remote: 
+remote: Create a pull request for 'voice-out/tic_egg_meat_roll_20261129_08g_v1' on GitHub by visiting:        
+remote:      https://github.com/saienjoy0/foodvideocreator/pull/new/voice-out/tic_egg_meat_roll_20261129_08g_v1        
+remote: 
+done: 0 ok, 3 failed
+keys: 1
+timeout a01 #1
+timeout a01 #2
+timeout a01 #3
+timeout a01 #4
+timeout a01 #5
+timeout a01 #6
+timeout a01 #7
+FAILED a01: timeout 180s
+timeout a02 #1
+timeout a02 #2
+timeout a02 #3
+timeout a02 #4
+timeout a02 #5
+timeout a02 #6
+timeout a02 #7
+FAILED a02: timeout 180s
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+done: 0 ok, 3 failed
+keys: 1
+timeout a01 #1
+timeout a01 #2
+timeout a01 #3
+timeout a01 #4
+timeout a01 #5
+timeout a01 #6
+timeout a01 #7
+FAILED a01: timeout 180s
+timeout a02 #1
+timeout a02 #2
+timeout a02 #3
+timeout a02 #4
+timeout a02 #5
+timeout a02 #6
+timeout a02 #7
+FAILED a02: timeout 180s
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+done: 0 ok, 3 failed
