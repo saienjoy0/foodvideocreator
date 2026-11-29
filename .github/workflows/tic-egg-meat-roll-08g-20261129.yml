@@ -30,6 +30,14 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q 'google-genai==2.25.0'
           .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Restore verified a02
+        uses: actions/download-artifact@v8
+        with:
+          repository: saienjoy0/foodvideocreator
+          run-id: 46228071308
+          artifact-ids: '15297396027'
+          github-token: ${{ github.token }}
+          path: voice_outputs/tic_egg_meat_roll_20261129_retry
       - name: Generate approved narration without speed processing
         run: |
           test -n "$GEMINI_API_KEY"
@@ -40,12 +48,21 @@ jobs:
           out=Path('voice_outputs/tic_egg_meat_roll_20261129_retry')
           out.mkdir(parents=True,exist_ok=True)
           (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2),encoding='utf-8')
+          previous={r['id']:r for r in json.loads((out/'manifest.json').read_text(encoding='utf-8'))}
           def generate(line):
               path=out/(line['id']+'.wav')
+              old=previous.get(line['id'],{})
+              if path.exists() and old.get('text')==line['text'] and 'errors' not in old and hashlib.sha256(path.read_bytes()).hexdigest()==old.get('sha256'):
+                  with wave.open(str(path),'rb') as w:
+                      assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                      n=w.getnframes()
+                      assert n>4800 and len(w.readframes(n))==2*n
+                  print('REUSED',line['id'],n/24000,flush=True)
+                  return old
               errors=[]
-              for model in ['gemini-3.8-flash-lite-tts','gemini-3.1-flash-tts-preview','gemini-2.5-flash-preview-tts','gemini-3.8-flash-tts']:
+              for model in ['gemini-3.1-flash-tts-preview','gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
                   try:
-                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150)
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=180)
                       if p.returncode:
                           err=(p.stderr or p.stdout)[-500:]
                           errors.append(model+': '+err)
