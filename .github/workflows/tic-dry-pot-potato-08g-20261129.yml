@@ -1,0 +1,74 @@
+name: TIC Dry Pot Potato 08G SDK225 natural pace
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-dry-pot-potato-08g-20261129.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact proven SDK
+        run: |
+          python -m pip install 'google-genai==2.25.0'
+          python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Generate approved Japanese narration without speed processing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import os, json, pathlib, subprocess, sys, wave, hashlib
+          approved = ["中国の女性料理人、フォロワー45万人。","料理系急成長ランキング2位。","50代でこの鍋さばき。"]
+          text = '\n'.join(approved)
+          assert len(approved) == 3 and os.environ.get('GEMINI_API_KEY')
+          out = pathlib.Path('voice_outputs/tic_dry_pot_potato_20261129')
+          out.mkdir(parents=True, exist_ok=True)
+          (out/'approved_script.txt').write_text(text+'\n', encoding='utf-8')
+          style = '日本語の料理紹介。明るく力強く、好奇心を引き出す成人男性ナレーター。聞き取りやすい自然な速度。全3文を順番通りに読み、文間の長い間を避ける。約10〜11秒を目安とし、早口、絶叫、追加、言い換え、省略は禁止。'
+          for model in ['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+              for attempt in range(1,3):
+                  wav = out/'full.wav'
+                  if wav.exists(): wav.unlink()
+                  req = {'text':text,'output_path':str(wav.resolve()),'profile':{'model':model,'voice_name':'Puck','style':style}}
+                  (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2), encoding='utf-8')
+                  print('Request',model,attempt,flush=True)
+                  try:
+                      p = subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps(req,ensure_ascii=False),text=True,capture_output=True,timeout=150)
+                      if p.returncode:
+                          print('Error',p.stderr[-500:],flush=True)
+                          if 'API_KEY_INVALID' in p.stderr or 'monthly spending cap' in p.stderr: raise SystemExit(1)
+                          continue
+                      with wave.open(str(wav),'rb') as f:
+                          frames,rate,channels,width=f.getnframes(),f.getframerate(),f.getnchannels(),f.getsampwidth()
+                          duration=frames/rate
+                          assert (channels,width,rate)==(1,2,24000) and len(f.readframes(frames))==frames*2
+                      print('Duration',duration,flush=True)
+                      if not 4 < duration <= 12.0:
+                          wav.rename(out/f'rejected_{model}_{attempt}.wav')
+                          continue
+                      manifest={'sdk':'google-genai==2.25.0','model':model,'voice':'Puck','lines':approved,'text_sha256':hashlib.sha256(text.encode()).hexdigest(),'duration_seconds':duration,'sample_rate':rate,'speed_factor':1.0,'provider_result':json.loads(p.stdout)}
+                      (out/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
+                      print('SUCCESS',model,duration,flush=True)
+                      raise SystemExit(0)
+                  except (subprocess.TimeoutExpired, OSError, wave.Error, AssertionError, ValueError) as e:
+                      print(type(e).__name__,str(e),flush=True)
+          raise SystemExit('No natural-duration WAV passed')
+          PY
+      - name: Upload Gemini WAV and QA metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-dry-pot-potato-08g-${{ github.run_id }}
+          path: voice_outputs/tic_dry_pot_potato_20261129/
+          if-no-files-found: error
+          retention-days: 30
