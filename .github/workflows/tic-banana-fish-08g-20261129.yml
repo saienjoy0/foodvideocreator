@@ -41,11 +41,11 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           repository: saienjoy0/foodvideocreator
-          run-id: 46213507433
-          artifact-ids: '15291686240'
+          run-id: 46226743074
+          artifact-ids: '15296223573'
           github-token: ${{ github.token }}
           path: voice_restore/tic_banana_fish_20261129
-      - name: Validate and reuse successful f02 without regeneration
+      - name: Validate and restore every successful WAV
         run: |
           python3 - <<'PY'
           import json, wave, shutil
@@ -53,16 +53,23 @@ jobs:
           old=Path('voice_restore/tic_banana_fish_20261129')
           out=Path('voice_outputs/tic_banana_fish_20261129')
           req=json.loads((out/'request.json').read_text())
-          prev=json.loads((old/'manifest.json').read_text())['f02']
-          line=next(x for x in req['lines'] if x['id']=='f02')
-          assert prev['text']==line['text'] and prev['voice']==req['profile']['voice_name']
-          with wave.open(str(old/'f02.wav'),'rb') as w:
-              n=w.getnframes()
-              assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
-              assert n>4800 and len(w.readframes(n))==2*n
-              assert abs(n/24000-prev['duration'])<0.001
-          shutil.copy2(old/'f02.wav',out/'f02.wav')
-          (out/'manifest.json').write_text(json.dumps({'f02':prev},ensure_ascii=False,indent=2))
+          previous=json.loads((old/'manifest.json').read_text())
+          restored={}
+          for line in req['lines']:
+              lid=line['id']
+              prev=previous.get(lid,{})
+              if 'duration' not in prev: continue
+              assert prev['text']==line['text'] and prev['voice']==req['profile']['voice_name']
+              with wave.open(str(old/(lid+'.wav')),'rb') as w:
+                  n=w.getnframes()
+                  assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                  assert n>4800 and len(w.readframes(n))==2*n
+                  assert abs(n/24000-prev['duration'])<0.001
+              shutil.copy2(old/(lid+'.wav'),out/(lid+'.wav'))
+              restored[lid]=prev
+          assert 'f01' in restored and 'f02' in restored
+          (out/'manifest.json').write_text(json.dumps(restored,ensure_ascii=False,indent=2))
+          print('Restored:',sorted(restored))
           PY
       - name: Diagnose API errors and synthesize only missing WAVs
         run: |
@@ -80,7 +87,7 @@ jobs:
           src=src.replace(old,'client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000, retry_options=types.HttpRetryOptions(attempts=1)))',1)
           provider=out/'provider_diagnostic.py'
           provider.write_text(src)
-          models=['gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts','gemini-3.8-flash-tts','gemini-2.5-flash-preview-tts']
+          models=['gemini-2.5-flash-preview-tts','gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts','gemini-3.8-flash-tts']
           disabled={}
           def save():
               (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
@@ -103,6 +110,7 @@ jobs:
                       print('OK',lid,model,n/24000,flush=True)
                       # Favor the working model for the remaining clips to minimize unnecessary calls.
                       models=[model]+[m for m in models if m!=model]
+                      time.sleep(12)
                       break
                   except Exception as e:
                       err=str(e)
@@ -113,7 +121,7 @@ jobs:
                           disabled[model]=err
                       if 'api_key_invalid' in err.lower() or 'monthly spending cap' in err.lower():
                           for m in models: disabled[m]=err
-                      time.sleep(2)
+                      time.sleep(3)
               if lid not in results or 'duration' not in results[lid]:
                   path.unlink(missing_ok=True)
                   results[lid]={'error':errors,'skipped_models':list(disabled)}
