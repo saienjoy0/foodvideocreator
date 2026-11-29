@@ -22,6 +22,9 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
       - name: Record GitHub run ID for reproducible tracking
         continue-on-error: true
         run: |
@@ -31,8 +34,8 @@ jobs:
           git config user.email 'tic-actions@users.noreply.github.com'
           git add -f voice_batches/tic_acorn_08g_latest_run.json
           git commit -m "Track acorn TTS run ${GITHUB_RUN_ID} [skip ci]" || true
-          git pull --rebase origin main || true
-          git push origin HEAD:main || true
+          git pull --rebase origin main || { git rebase --abort; exit 1; }
+          git push origin HEAD:main
       - name: Install exact successful Gemini SDK
         run: |
           python3 -m venv .venv
@@ -52,8 +55,8 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           repository: saienjoy0/foodvideocreator
-          run-id: 45006858605
-          artifact-ids: '15276270294'
+          run-id: 46204759663
+          artifact-ids: '15291117137'
           github-token: ${{ github.token }}
           path: voice_outputs/tic_acorn_tofu_20261122_08g_v1
       - name: Resume only missing WAVs and keep all successful clips
@@ -77,8 +80,8 @@ jobs:
           git config user.email 'tic-actions@users.noreply.github.com'
           git add -f voice_outputs/tic_acorn_tofu_20261122_08g_v1/*.wav voice_outputs/tic_acorn_tofu_20261122_08g_v1/manifest.json || true
           git commit -m "Save valid acorn Gemini WAVs on run ${GITHUB_RUN_ID} [skip ci]" || true
-          git pull --rebase origin main || true
-          git push origin HEAD:main || true
+          git pull --rebase origin main || { git rebase --abort; exit 1; }
+          git push origin HEAD:main
       - name: Record produced WAV count in run pointer
         if: always()
         continue-on-error: true
@@ -93,8 +96,8 @@ jobs:
           PY
           git add -f voice_batches/tic_acorn_08g_latest_run.json
           git commit -m "Record acorn WAV progress ${GITHUB_RUN_ID} [skip ci]" || true
-          git pull --rebase origin main || true
-          git push origin HEAD:main || true
+          git pull --rebase origin main || { git rebase --abort; exit 1; }
+          git push origin HEAD:main
       - name: Remove recurring schedule after all 19 audio clips succeed
         if: success()
         continue-on-error: true
@@ -112,5 +115,5 @@ jobs:
           PY
           git add .github/workflows/tic-acorn-tofu-08g-20261122.yml
           git commit -m "Stop completed acorn Gemini TTS schedule [skip ci]" || true
-          git pull --rebase origin main || true
-          git push origin HEAD:main || true
+          git pull --rebase origin main || { git rebase --abort; exit 1; }
+          git push origin HEAD:main
