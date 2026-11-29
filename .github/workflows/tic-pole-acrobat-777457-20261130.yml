@@ -1,0 +1,66 @@
+name: TIC Pole Acrobat 08G SDK225
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-pole-acrobat-777457-20261130-sdk225.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tic-pole-acrobat-777457-20261130
+  cancel-in-progress: false
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore current project progress
+        run: |
+          mkdir -p voice_outputs/tic-pole-acrobat-777457-20261130
+          if git fetch -q --depth 1 origin voice-out/tic-pole-acrobat-777457-20261130 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C voice_outputs/tic-pole-acrobat-777457-20261130
+          fi
+          printf '{"run_id":%s,"run_attempt":%s}\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > voice_outputs/tic-pole-acrobat-777457-20261130/run.json
+      - name: Install and verify successful SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Generate exact seven approved lines
+        shell: bash
+        run: |
+          test -n "$GEMINI_API_KEY"
+          python3 - <<'PY'
+          import pathlib,json
+          d=json.loads(pathlib.Path('voice_batches/tic-pole-acrobat-777457-20261130.json').read_text())
+          assert [x['text'] for x in d['lines']]==["なぜこんなに長い竿が倒れないのか。","実は同じような棒なら、長い方が","倒れる動きがゆっくりになる。","その分、傾きを直す時間が増える。","でも、上で人が動くと重心が変わる。","本当にすごいのは下で支える人。","上の人の動きに合わせて、バランスを取り続けている。"]
+          assert d['profile']['voice_name']=='Puck'
+          s=pathlib.Path('scripts/tic_acorn_resume_20261129.py').read_text()
+          s=s.replace('tic_acorn_tofu_20261122_08g_v1','tic-pole-acrobat-777457-20261130').replace("== 19","== 7").replace("!= 19","!= 7").replace("/19;","/7;")
+          pathlib.Path('/tmp/tic_pole_acrobat_tts.py').write_text(s)
+          PY
+          set -o pipefail
+          .venv/bin/python -u /tmp/tic_pole_acrobat_tts.py 2>&1 | tee voice_outputs/tic-pole-acrobat-777457-20261130/workflow.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gemini-pole-acrobat-08g-${{ github.run_id }}
+          path: voice_outputs/tic-pole-acrobat-777457-20261130/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish isolated WAV result branch
+        if: always()
+        env:
+          PUSH_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+        run: |
+          cd voice_outputs/tic-pole-acrobat-777457-20261130
+          git init -q -b result
+          git config user.name tic-actions
+          git config user.email tic-actions@users.noreply.github.com
+          git add -A
+          git commit -q -m 'Pole acrobat Gemini WAV artifacts'
+          git push -q -f "$PUSH_URL" HEAD:refs/heads/voice-out/tic-pole-acrobat-777457-20261130
