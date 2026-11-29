@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/tic-pole-acrobat-777457-20261130-sdk225.yml'
+      - '.github/workflows/tic-pole-acrobat-777457-20261130.yml'
   workflow_dispatch:
 permissions:
   contents: write
