@@ -1,21 +1,41 @@
 name: TIC Guangxi sour pickle fritter 08G SDK225
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/tic-guangxi-sour-pickle-08g-20261129.yml'
+  schedule:
+    - cron: '17 * * * *'
 permissions:
   contents: write
+  actions: write
+concurrency:
+  group: tic-guangxi-sour-pickle-08g-20261129
+  cancel-in-progress: false
 jobs:
   synthesize:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Avoid overlapping runs and bound scheduled retries
+        id: gate
+        run: |
+          wf='tic-guangxi-sour-pickle-08g-20261129.yml'
+          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs"
+          gh api "$endpoint?per_page=30" > /tmp/guangxi-runs.json
+          if jq -e --argjson id "$GITHUB_RUN_ID" '.workflow_runs | any(.id != $id and (.status == "in_progress" or .status == "queued"))' /tmp/guangxi-runs.json >/dev/null; then
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(jq --argjson id "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.event == "schedule" and .id != $id)] | length' /tmp/guangxi-runs.json)" -ge 8 ]; then
+            gh workflow disable "$wf" || true
+            echo 'Scheduled retry limit reached; manual review required.'
+            exit 1
+          fi
+          echo 'skip=false' >> "$GITHUB_OUTPUT"
       - name: Track current run
+        if: steps.gate.outputs.skip == 'false'
         continue-on-error: true
         run: |
           mkdir -p voice_batches
@@ -27,11 +47,22 @@ jobs:
           git pull --rebase origin main
           git push origin HEAD:main
       - name: Install pinned SDK
+        if: steps.gate.outputs.skip == 'false'
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q 'google-genai==2.25.0'
           .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Recover artifacts belonging only to this workflow
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          mkdir -p /tmp/guangxi-archives
+          for id in $(jq -r --argjson id "$GITHUB_RUN_ID" '.workflow_runs[] | select(.id != $id) | .id' /tmp/guangxi-runs.json); do
+            for a in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.expired == false and (.name | startswith("gemini-voice-guangxi-"))) | .id'); do
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$a/zip" > "/tmp/guangxi-archives/$a.zip" || rm -f "/tmp/guangxi-archives/$a.zip"
+            done
+          done
       - name: Generate exact six approved lines at natural pace
+        if: steps.gate.outputs.skip == 'false'
         run: |
           test -n "$GEMINI_API_KEY"
           mkdir -p voice_outputs/tic_guangxi_20261129
@@ -39,15 +70,36 @@ jobs:
           {"profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"成人男性の親しみやすく明瞭な日本語料理紹介ナレーション。落ち着いた自然な会話速度、適度な抑揚、料理の魅力を伝える。早口にしない、尺に合わせて急がない、叫ばない。承認済み本文だけを一文字も追加、省略、言い換えせず読む。"},"lines":[{"id":"s01","text":"中国南部の漬物入り揚げパン。"},{"id":"s02","text":"屋台や市場で親しまれる軽食だ。"},{"id":"s03","text":"目玉焼きに酸味のある漬物を重ねる。"},{"id":"s04","text":"白い生地をかけて具を包む。"},{"id":"s05","text":"形が崩れないよう、型ごと揚げる。"},{"id":"s06","text":"中には漬物と卵がぎっしり。"}]}
           JSON
           .venv/bin/python -u - <<'PY'
-          import concurrent.futures, json, os, subprocess, sys, wave, threading, time
+          import concurrent.futures, json, os, subprocess, sys, wave, threading, time, zipfile, io
           from pathlib import Path
           out=Path('voice_outputs/tic_guangxi_20261129')
           req=json.loads((out/'request.json').read_text())
           assert len(req['lines'])==6
           fatal=threading.Event()
+          recovered={}
+          for archive in Path('/tmp/guangxi-archives').glob('*.zip'):
+              try:
+                  with zipfile.ZipFile(archive) as z:
+                      if json.loads(z.read('request.json')) != req: continue
+                      manifest=json.loads(z.read('manifest.json'))
+                      for line in req['lines']:
+                          lid=line['id']
+                          if lid in recovered: continue
+                          meta=manifest.get(lid,{})
+                          if meta.get('text') != line['text'] or meta.get('voice') != 'Puck': continue
+                          data=z.read(lid+'.wav')
+                          with wave.open(io.BytesIO(data),'rb') as w:
+                              n=w.getnframes()
+                              if (w.getnchannels(),w.getsampwidth(),w.getframerate())!=(1,2,24000) or n<4800 or len(w.readframes(n))!=2*n: continue
+                          (out/(lid+'.wav')).write_bytes(data)
+                          recovered[lid]=dict(meta,duration=n/24000)
+                          print('RECOVERED',lid,n/24000,flush=True)
+              except Exception as e:
+                  print('Artifact recovery:',str(e),flush=True)
           def generate(line):
               lid=line['id']
               dest=out/(lid+'.wav')
+              if lid in recovered: return lid,recovered[lid]
               errors=[]
               for model in ['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
                   if fatal.is_set(): break
@@ -56,6 +108,7 @@ jobs:
                       if p.returncode!=0:
                           err=(p.stderr or p.stdout)[-700:]
                           errors.append(err)
+                          print(lid,model,err[-350:],flush=True)
                           if 'API_KEY_INVALID' in err or 'monthly spending cap' in err: fatal.set()
                           continue
                       with wave.open(str(dest),'rb') as w:
@@ -72,13 +125,21 @@ jobs:
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
               results=dict(pool.map(generate,req['lines']))
           (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          if fatal.is_set(): (out/'permanent_error.txt').write_text('Credential or spending-cap error; manual review required.')
           assert all('duration' in v for v in results.values()), 'One or more lines failed'
           PY
       - name: Upload WAVs and manifest
-        if: always()
+        if: always() && steps.gate.outputs.skip == 'false'
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-voice-guangxi-${{ github.run_id }}
+          name: gemini-voice-guangxi-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: voice_outputs/tic_guangxi_20261129/
           if-no-files-found: warn
           retention-days: 30
+      - name: Stop automatic retries on six valid WAVs or permanent error
+        if: always() && steps.gate.outputs.skip == 'false'
+        run: |
+          dir=voice_outputs/tic_guangxi_20261129
+          if [ -f "$dir/permanent_error.txt" ] || { [ -f "$dir/manifest.json" ] && jq -e 'length == 6 and all(.[]; has("duration"))' "$dir/manifest.json" >/dev/null; }; then
+            gh workflow disable tic-guangxi-sour-pickle-08g-20261129.yml
+          fi
