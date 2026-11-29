@@ -2,12 +2,6 @@ name: TIC Acorn Tofu 08G SDK225
 # Retry request 2026-11-29: single GEMINI_API_KEY, approved narration unchanged
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '7,22,37,52 * * * *'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/tic-acorn-tofu-08g-20261122.yml'
 permissions:
   contents: write
   actions: read
