@@ -1,0 +1,96 @@
+name: TIC Malt Sugar ASMR 08G missing m10 SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-malt-sugar-08g-m10-retry-20261129.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tic-malt-sugar-08g-20261129
+  cancel-in-progress: false
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install exact successful SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Restore nine validated WAVs
+        uses: actions/download-artifact@v8
+        with:
+          repository: saienjoy0/foodvideocreator
+          run-id: 46268219121
+          artifact-ids: '15312898859'
+          github-token: ${{ github.token }}
+          path: voice_outputs/tic_malt_sugar_20261129
+      - name: Generate missing m10 only
+        run: |
+          test -n "$GEMINI_API_KEY"
+          .venv/bin/python -u - <<'PY'
+          import concurrent.futures, json, subprocess, sys, wave, hashlib, threading
+          from pathlib import Path
+          req = json.loads(r'''{"profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"落ち着いた成人男性の日本語料理ナレーション。ASMR調理音を主役に、控えめで穏やか、自然な会話速度、明瞭な発音。早口や絶叫は避け、承認済み本文だけを一文字も変えずに発声する。50度はごじゅうどと読む。"},"lines":[{"id":"m01","text":"砂糖を加えず、米から水あめとおこしを作る。","start":0,"end":6},{"id":"m02","text":"甘さの秘密は、この麦の芽だ。","start":19,"end":24},{"id":"m03","text":"麦芽を細かくつぶす。","start":36,"end":42},{"id":"m04","text":"蒸したもち米を50度まで冷まし、麦芽を加える。","start":47,"end":54},{"id":"m05","text":"ぬるま湯を加えて一晩置く。麦芽の酵素が米のでんぷんを糖に変えてくれる。","start":67,"end":76},{"id":"m06","text":"布でこして、甘くなった汁を取り出す。","start":85,"end":91},{"id":"m07","text":"強火で沸騰させたら、弱火でじっくり煮詰める。","start":104,"end":112},{"id":"m08","text":"幕のように垂れれば、水あめの完成だ。","start":121,"end":127},{"id":"m09","text":"水あめに乾燥もち米と落花生を加え、手早く混ぜる。","start":140,"end":148},{"id":"m10","text":"型に入れて押し固め、冷ます。","start":158,"end":164}]}''')
+          assert len(req['lines']) == 10
+          out = Path('voice_outputs/tic_malt_sugar_20261129')
+          out.mkdir(parents=True, exist_ok=True)
+          (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2),encoding='utf-8')
+          previous = {r['id']:r for r in json.loads((out/'manifest.json').read_text(encoding='utf-8'))}
+          stop = threading.Event()
+          def generate(line):
+              path = out/(line['id']+'.wav')
+              if line['id'] != 'm10':
+                  old=previous[line['id']]
+                  assert old['text']==line['text'] and 'errors' not in old
+                  assert hashlib.sha256(path.read_bytes()).hexdigest()==old['sha256']
+                  with wave.open(str(path),'rb') as w:
+                      assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                      assert w.getnframes()>4800
+                  print('REUSED',line['id'],old['seconds'],flush=True)
+                  return old
+              errors=[]
+              for model in ['gemini-3.1-flash-tts-preview','gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts']:
+                  if stop.is_set(): break
+                  if path.exists(): path.unlink()
+                  try:
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150 if model!='gemini-2.5-flash-preview-tts' else 90)
+                      if p.returncode:
+                          err=(p.stderr or p.stdout)[-500:]
+                          errors.append(err)
+                          if 'API_KEY_INVALID' in err or 'monthly spending cap' in err:
+                              stop.set()
+                              break
+                          continue
+                      with wave.open(str(path),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          n=w.getnframes()
+                          assert n>4800 and len(w.readframes(n))==2*n
+                      result=dict(line,model=model,seconds=n/24000,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                      print('OK',result,flush=True)
+                      return result
+                  except Exception as exc:
+                      errors.append(str(exc))
+              if path.exists(): path.unlink()
+              print('FAILED',line['id'],errors,flush=True)
+              return dict(line,errors=errors)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results=list(pool.map(generate,req['lines']))
+          (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+          if any('errors' in r for r in results): raise SystemExit(1)
+          PY
+      - name: Upload WAVs and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-voice-malt-sugar-retry-${{ github.run_id }}
+          path: voice_outputs/tic_malt_sugar_20261129/
+          if-no-files-found: warn
+          retention-days: 30
