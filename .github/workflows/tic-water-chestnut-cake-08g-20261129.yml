@@ -8,10 +8,13 @@ on:
 permissions:
   contents: write
   actions: read
+concurrency:
+  group: tic-water-chestnut-cake-08g
+  cancel-in-progress: false
 jobs:
   synthesize:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
@@ -31,6 +34,12 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q 'google-genai==2.25.0'
           .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Restore validated WAV checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: voice_outputs/tic_water_chestnut_cake_20261129/
+          key: tic-water-chestnut-08g-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tic-water-chestnut-08g-v2-
       - name: Generate approved narration at natural speed
         run: |
           test -n "$GEMINI_API_KEY"
@@ -43,10 +52,23 @@ jobs:
           (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2),encoding='utf-8')
           def generate(line):
               path = out/(line['id']+'.wav')
-              errors=[]
-              for model in [req['profile']['model'],'gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+              checkpoint=out/(line['id']+'.json')
+              if checkpoint.exists() and path.exists():
                   try:
-                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150)
+                      saved=json.loads(checkpoint.read_text())
+                      assert saved['text']==line['text'] and saved['sha256']==hashlib.sha256(path.read_bytes()).hexdigest()
+                      with wave.open(str(path),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          assert w.getnframes()>4800
+                      print('REUSE',line['id'],flush=True)
+                      return saved
+                  except Exception:
+                      checkpoint.unlink(missing_ok=True)
+                      path.unlink(missing_ok=True)
+              errors=[]
+              for model in [req['profile']['model'],'gemini-3.8-flash-lite-tts','gemini-3.1-flash-tts-preview','gemini-2.5-flash-preview-tts']:
+                  try:
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=90)
                       if p.returncode:
                           err=(p.stderr or p.stdout)[-500:]
                           errors.append(err)
@@ -57,6 +79,7 @@ jobs:
                           n=w.getnframes()
                           assert n>4800 and len(w.readframes(n))==2*n
                       result=dict(line,model=model,seconds=n/24000,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                      checkpoint.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8')
                       print('OK',result,flush=True)
                       return result
                   except Exception as exc:
@@ -69,11 +92,17 @@ jobs:
           (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
           if any('errors' in r for r in results): raise SystemExit(1)
           PY
+      - name: Save validated WAV checkpoint
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: voice_outputs/tic_water_chestnut_cake_20261129/
+          key: tic-water-chestnut-08g-v2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload WAVs and manifest
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-voice-water-chestnut-cake-${{ github.run_id }}
+          name: gemini-voice-water-chestnut-cake-${{ github.run_id }}-${{ github.run_attempt }}
           path: voice_outputs/tic_water_chestnut_cake_20261129/
           if-no-files-found: warn
           retention-days: 30
