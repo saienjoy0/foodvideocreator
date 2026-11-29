@@ -1,0 +1,39 @@
+name: TIC Dry Pot Potato 09 speech alignment QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-dry-pot-potato-09-alignment.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  alignment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 46249218767
+          github-token: ${{ github.token }}
+          name: tic-dry-pot-potato-08g-46249218767
+          path: /tmp/potato-audio
+      - run: pip install -q faster-whisper
+      - name: Independently transcribe and align original Gemini WAV
+        run: |
+          python - <<'PY'
+          from faster_whisper import WhisperModel
+          from pathlib import Path
+          import json
+          m=WhisperModel('small',device='cpu',compute_type='int8')
+          segments,info=m.transcribe('/tmp/potato-audio/full.wav',language='ja',word_timestamps=True,beam_size=5,condition_on_previous_text=False)
+          result=[{'start':s.start,'end':s.end,'text':s.text,'words':[{'start':w.start,'end':w.end,'word':w.word,'probability':w.probability} for w in s.words]} for s in segments]
+          p=Path('/tmp/potato-alignment.json')
+          p.write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          print(p.read_text())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potato-alignment
+          path: /tmp/potato-alignment.json
