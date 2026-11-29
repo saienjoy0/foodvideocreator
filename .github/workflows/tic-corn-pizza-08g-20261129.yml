@@ -35,8 +35,8 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           repository: saienjoy0/foodvideocreator
-          run-id: 46181285973
-          artifact-ids: '15277872462'
+          run-id: 46213236751
+          artifact-ids: '15290479612'
           github-token: ${{ github.token }}
           path: voice_outputs/tic_corn_pizza_20261129
       - name: Generate approved narration at natural speed
@@ -62,9 +62,9 @@ jobs:
                   print('REUSED',line['id'],old['seconds'],flush=True)
                   return old
               errors=[]
-              for model in ['gemini-3.8-flash-lite-tts','gemini-3.8-flash-lite-tts','gemini-3.8-flash-tts']:
+              for model in ['gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
                   try:
-                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=240)
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150)
                       if p.returncode:
                           err=(p.stderr or p.stdout)[-500:]
                           errors.append(err)
