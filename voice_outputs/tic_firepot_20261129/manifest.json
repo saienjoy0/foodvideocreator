@@ -1,0 +1,22 @@
+{
+  "s01": {
+    "text": "火事を防ぐ祈りから生まれたという、中国の火の舞。",
+    "text_sha256": "9475e490ba918b5860595b574efe02adadf91ef05dc33c0e44361f8efe4330db",
+    "duration": 4.290958333333333,
+    "model": "gemini-2.5-flash-preview-tts",
+    "voice": "Puck",
+    "sdk": "2.25.0",
+    "speed_multiplier": 1.0,
+    "wav_sha256": "2693bc92e54a5bfe75cdc603534cdb85f66817604295488a3b19ad60acf12a27"
+  },
+  "s02": {
+    "text": "厄払いと幸せを願う。",
+    "text_sha256": "02377b412942ddc81ac876ae7a62c74c0c94e47a19b54de177aac8e7b2e37379",
+    "duration": 3.1309583333333335,
+    "model": "gemini-2.5-flash-preview-tts",
+    "voice": "Puck",
+    "sdk": "2.25.0",
+    "speed_multiplier": 1.0,
+    "wav_sha256": "71d18d14ea4ef2cdcb18791464b8c2cb19b9beb2b1755df894f798e155de0ace"
+  }
+}
