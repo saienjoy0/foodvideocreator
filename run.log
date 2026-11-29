@@ -1,0 +1,70 @@
+keys: 1
+ok 1/4 a01 2.14s key#1
+timeout a02 #1
+timeout a02 #2
+timeout a02 #3
+timeout a02 #4
+timeout a02 #5
+timeout a02 #6
+timeout a02 #7
+FAILED a02: timeout 180s
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+timeout a04 #1
+timeout a04 #2
+timeout a04 #3
+timeout a04 #4
+timeout a04 #5
+timeout a04 #6
+timeout a04 #7
+FAILED a04: timeout 180s
+remote: 
+remote: Create a pull request for 'voice-out/tic_huantuan_20261129_08g_retry02' on GitHub by visiting:        
+remote:      https://github.com/saienjoy0/foodvideocreator/pull/new/voice-out/tic_huantuan_20261129_08g_retry02        
+remote: 
+done: 1 ok, 3 failed
+keys: 1
+timeout a02 #1
+ok 2/4 a02 4.30s key#1
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+timeout a04 #1
+timeout a04 #2
+timeout a04 #3
+timeout a04 #4
+timeout a04 #5
+timeout a04 #6
+ok 4/4 a04 4.28s key#1
+done: 3 ok, 1 failed
+keys: 1
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+done: 3 ok, 1 failed
+keys: 1
+timeout a03 #1
+timeout a03 #2
+timeout a03 #3
+timeout a03 #4
+timeout a03 #5
+timeout a03 #6
+timeout a03 #7
+FAILED a03: timeout 180s
+done: 3 ok, 1 failed
