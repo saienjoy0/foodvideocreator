@@ -1,0 +1,5 @@
+BATCH: 0 already valid; 3 missing
+OK a03 gemini-3.8-flash-tts 4.73
+OK a02 gemini-3.8-flash-tts 4.91
+OK a01 gemini-3.8-flash-tts 2.7
+FINISHED: 3/3; 0 failed; fatal=False
