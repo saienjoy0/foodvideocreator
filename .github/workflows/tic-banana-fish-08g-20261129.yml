@@ -41,8 +41,8 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           repository: saienjoy0/foodvideocreator
-          run-id: 46181232172
-          artifact-ids: '15278064775'
+          run-id: 46213507433
+          artifact-ids: '15291686240'
           github-token: ${{ github.token }}
           path: voice_restore/tic_banana_fish_20261129
       - name: Validate and reuse successful f02 without regeneration
@@ -64,43 +64,62 @@ jobs:
           shutil.copy2(old/'f02.wav',out/'f02.wav')
           (out/'manifest.json').write_text(json.dumps({'f02':prev},ensure_ascii=False,indent=2))
           PY
-      - name: Generate remaining seven exact utterances at natural speed
+      - name: Diagnose API errors and synthesize only missing WAVs
         run: |
           .venv/bin/python -u - <<'PY'
-          import concurrent.futures, json, subprocess, sys, wave, threading
+          import json, subprocess, sys, wave, re, time
           from pathlib import Path
           out=Path('voice_outputs/tic_banana_fish_20261129')
           req=json.loads((out/'request.json').read_text())
-          assert len(req['lines']) == 8
-          stop=threading.Event()
-          def one(line):
-              lid=line['id']; path=out/(lid+'.wav')
-              if stop.is_set(): return lid, {'error':'credential or spending cap failure'}
+          assert len(req['lines'])==8
+          results=json.loads((out/'manifest.json').read_text())
+          src=Path('examples/gemini_voice_command.py').read_text()
+          old='client = genai.Client(api_key=api_key)'
+          assert old in src
+          # Avoid internal retries concealing the API response behind 150-second timeouts.
+          src=src.replace(old,'client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000, retry_options=types.HttpRetryOptions(attempts=1)))',1)
+          provider=out/'provider_diagnostic.py'
+          provider.write_text(src)
+          models=['gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts','gemini-3.8-flash-tts','gemini-2.5-flash-preview-tts']
+          disabled={}
+          def save():
+              (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+              (out/'model_diagnostics.json').write_text(json.dumps(disabled,ensure_ascii=False,indent=2))
+          for line in req['lines']:
+              lid=line['id']
+              if lid in results and 'duration' in results[lid]: continue
+              path=out/(lid+'.wav')
               errors=[]
-              for model in ['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
-                  if stop.is_set(): break
+              for model in models:
+                  if model in disabled: continue
                   path.unlink(missing_ok=True)
                   try:
-                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),capture_output=True,text=True,timeout=150)
-                      if p.returncode: raise RuntimeError((p.stderr or p.stdout)[-700:])
+                      p=subprocess.run([sys.executable,str(provider)],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),capture_output=True,text=True,timeout=80)
+                      if p.returncode: raise RuntimeError((p.stderr or p.stdout)[-5000:])
                       with wave.open(str(path),'rb') as w:
                           assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
                           n=w.getnframes(); assert n>4800 and len(w.readframes(n))==2*n
-                      duration=n/24000
-                      return lid, {'duration':duration,'model':model,'voice':'Puck','text':line['text'],'planned_start':line['start'],'planned_end':line['end']}
+                      results[lid]={'duration':n/24000,'model':model,'voice':'Puck','text':line['text'],'planned_start':line['start'],'planned_end':line['end']}
+                      print('OK',lid,model,n/24000,flush=True)
+                      # Favor the working model for the remaining clips to minimize unnecessary calls.
+                      models=[model]+[m for m in models if m!=model]
+                      break
                   except Exception as e:
-                      errors.append(str(e)); print(lid,model,str(e)[-300:],flush=True)
-                      if 'API_KEY_INVALID' in str(e) or 'monthly spending cap' in str(e):
-                          stop.set(); break
-              path.unlink(missing_ok=True)
-              return lid, {'error':errors}
-          results=json.loads((out/'manifest.json').read_text())
-          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-              for f in concurrent.futures.as_completed([pool.submit(one,l) for l in req['lines'] if l['id'] not in results]):
-                  lid,r=f.result(); results[lid]=r
-                  (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
-                  print(lid, r.get('duration',r.get('error')),flush=True)
-          assert len(results)==8 and all('duration' in r for r in results.values()), 'Some WAVs missing'
+                      err=str(e)
+                      errors.append({'model':model,'error':err})
+                      print('ERROR',lid,model,err[-1400:],flush=True)
+                      # Do not repeatedly hammer models with hard quota, access, or timeout failures.
+                      if isinstance(e,subprocess.TimeoutExpired) or any(k in err.lower() for k in ['429','resource_exhausted','quota','spending cap','api_key_invalid','permission_denied','404','not_found','deadline_exceeded','timed out','timeout']):
+                          disabled[model]=err
+                      if 'api_key_invalid' in err.lower() or 'monthly spending cap' in err.lower():
+                          for m in models: disabled[m]=err
+                      time.sleep(2)
+              if lid not in results or 'duration' not in results[lid]:
+                  path.unlink(missing_ok=True)
+                  results[lid]={'error':errors,'skipped_models':list(disabled)}
+              save()
+          provider.unlink(missing_ok=True)
+          assert len(results)==8 and all('duration' in v for v in results.values()), 'Some WAVs missing; inspect model_diagnostics.json'
           PY
       - name: Upload WAVs and manifest
         if: always()
