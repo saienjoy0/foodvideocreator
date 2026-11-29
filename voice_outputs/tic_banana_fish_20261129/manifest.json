@@ -1,12 +1,4 @@
 {
-  "f02": {
-    "duration": 2.9709583333333334,
-    "model": "gemini-2.5-flash-preview-tts",
-    "voice": "Puck",
-    "text": "バナナの葉に魚を丸ごとのせる。",
-    "planned_start": 3,
-    "planned_end": 7
-  },
   "f01": {
     "duration": 2.24,
     "model": "gemini-3.1-flash-tts-preview",
@@ -15,75 +7,60 @@
     "planned_start": 0,
     "planned_end": 3
   },
+  "f02": {
+    "duration": 2.9709583333333334,
+    "model": "gemini-2.5-flash-preview-tts",
+    "voice": "Puck",
+    "text": "バナナの葉に魚を丸ごとのせる。",
+    "planned_start": 3,
+    "planned_end": 7
+  },
   "f03": {
-    "error": [
-      {
-        "model": "gemini-3.1-flash-tts-preview",
-        "error": "Command '['/home/runner/work/foodvideocreator/foodvideocreator/.venv/bin/python', 'voice_outputs/tic_banana_fish_20261129/provider_diagnostic.py']' timed out after 80 seconds"
-      },
-      {
-        "model": "gemini-3.8-flash-lite-tts",
-        "error": "Command '['/home/runner/work/foodvideocreator/foodvideocreator/.venv/bin/python', 'voice_outputs/tic_banana_fish_20261129/provider_diagnostic.py']' timed out after 80 seconds"
-      },
-      {
-        "model": "gemini-3.8-flash-tts",
-        "error": "Command '['/home/runner/work/foodvideocreator/foodvideocreator/.venv/bin/python', 'voice_outputs/tic_banana_fish_20261129/provider_diagnostic.py']' timed out after 80 seconds"
-      },
-      {
-        "model": "gemini-2.5-flash-preview-tts",
-        "error": "Direct use of automatic function calling (AFC) in Models.generate_content is not recommended. Instead, we recommend to use AFC in Chat.send_message. Similarly, direct use of AFC in Models.generate_content_stream is not recommended. Instead, we recommend to use AFC in Chat.send_message_stream.\nGemini TTS generation failed: ClientError: 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 10, model: gemini-2.5-flash-tts, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 3h2m10.602158063s.', 'status': 'RESOURCE_EXHAUSTED', 'details': [{'@type': 'type.googleapis.com/google.rpc.Help', 'links': [{'description': 'Learn more about Gemini API quotas', 'url': 'https://aistudio.google.com/docs/rate-limits'}]}, {'@type': 'type.googleapis.com/google.rpc.QuotaFailure', 'violations': [{'description': 'Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.', 'quotaMetric': 'generativelanguage.googleapis.com/generate_content_free_tier_requests', 'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', 'quotaDimensions': {'model': 'gemini-2.5-flash-tts', 'location': 'global'}, 'quotaValue': '10'}]}, {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '10930s'}]}}\n"
-      }
-    ],
-    "skipped_models": [
-      "gemini-3.1-flash-tts-preview",
-      "gemini-3.8-flash-lite-tts",
-      "gemini-3.8-flash-tts",
-      "gemini-2.5-flash-preview-tts"
-    ]
+    "duration": 1.5709583333333332,
+    "model": "gemini-2.5-flash-preview-tts",
+    "voice": "Puck",
+    "text": "上からも葉をかぶせる。",
+    "planned_start": 7,
+    "planned_end": 10
   },
   "f04": {
-    "error": [],
-    "skipped_models": [
-      "gemini-3.1-flash-tts-preview",
-      "gemini-3.8-flash-lite-tts",
-      "gemini-3.8-flash-tts",
-      "gemini-2.5-flash-preview-tts"
-    ]
+    "duration": 5.210958333333333,
+    "model": "gemini-2.5-flash-preview-tts",
+    "voice": "Puck",
+    "text": "こうすると魚の水分が逃げにくく、葉の中で蒸し焼きにできる。",
+    "planned_start": 10,
+    "planned_end": 18
   },
   "f05": {
-    "error": [],
-    "skipped_models": [
-      "gemini-3.1-flash-tts-preview",
-      "gemini-3.8-flash-lite-tts",
-      "gemini-3.8-flash-tts",
-      "gemini-2.5-flash-preview-tts"
-    ]
+    "duration": 3.8509583333333333,
+    "model": "gemini-2.5-flash-preview-tts",
+    "voice": "Puck",
+    "text": "すぐ横で薪を燃やして、じっくり火を通す。",
+    "planned_start": 18,
+    "planned_end": 24
   },
   "f06": {
-    "error": [],
-    "skipped_models": [
-      "gemini-3.1-flash-tts-preview",
-      "gemini-3.8-flash-lite-tts",
-      "gemini-3.8-flash-tts",
-      "gemini-2.5-flash-preview-tts"
-    ]
+    "duration": 3.16,
+    "model": "gemini-3.1-flash-tts-preview",
+    "voice": "Puck",
+    "text": "灰をどけると、湯気が立ち上る。",
+    "planned_start": 28,
+    "planned_end": 32
   },
   "f07": {
-    "error": [],
-    "skipped_models": [
-      "gemini-3.1-flash-tts-preview",
-      "gemini-3.8-flash-lite-tts",
-      "gemini-3.8-flash-tts",
-      "gemini-2.5-flash-preview-tts"
-    ]
+    "duration": 3.32,
+    "model": "gemini-3.1-flash-tts-preview",
+    "voice": "Puck",
+    "text": "葉の香りも魚に移るのが特徴だ。",
+    "planned_start": 33,
+    "planned_end": 37
   },
   "f08": {
-    "error": [],
-    "skipped_models": [
-      "gemini-3.1-flash-tts-preview",
-      "gemini-3.8-flash-lite-tts",
-      "gemini-3.8-flash-tts",
-      "gemini-2.5-flash-preview-tts"
-    ]
+    "duration": 4.0,
+    "model": "gemini-3.1-flash-tts-preview",
+    "voice": "Puck",
+    "text": "箸で骨を外すと、白い身がほろっと崩れる。",
+    "planned_start": 37,
+    "planned_end": 43
   }
 }
