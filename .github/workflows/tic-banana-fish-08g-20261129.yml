@@ -37,7 +37,34 @@ jobs:
           .venv/bin/pip install -q 'google-genai==2.25.0'
           .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
           test -n "$GEMINI_API_KEY"
-      - name: Generate eight exact utterances at natural speed
+      - name: Restore previous successful WAV from exact run
+        uses: actions/download-artifact@v8
+        with:
+          repository: saienjoy0/foodvideocreator
+          run-id: 46181232172
+          artifact-ids: '15278064775'
+          github-token: ${{ github.token }}
+          path: voice_restore/tic_banana_fish_20261129
+      - name: Validate and reuse successful f02 without regeneration
+        run: |
+          python3 - <<'PY'
+          import json, wave, shutil
+          from pathlib import Path
+          old=Path('voice_restore/tic_banana_fish_20261129')
+          out=Path('voice_outputs/tic_banana_fish_20261129')
+          req=json.loads((out/'request.json').read_text())
+          prev=json.loads((old/'manifest.json').read_text())['f02']
+          line=next(x for x in req['lines'] if x['id']=='f02')
+          assert prev['text']==line['text'] and prev['voice']==req['profile']['voice_name']
+          with wave.open(str(old/'f02.wav'),'rb') as w:
+              n=w.getnframes()
+              assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+              assert n>4800 and len(w.readframes(n))==2*n
+              assert abs(n/24000-prev['duration'])<0.001
+          shutil.copy2(old/'f02.wav',out/'f02.wav')
+          (out/'manifest.json').write_text(json.dumps({'f02':prev},ensure_ascii=False,indent=2))
+          PY
+      - name: Generate remaining seven exact utterances at natural speed
         run: |
           .venv/bin/python -u - <<'PY'
           import concurrent.futures, json, subprocess, sys, wave, threading
@@ -67,9 +94,9 @@ jobs:
                           stop.set(); break
               path.unlink(missing_ok=True)
               return lid, {'error':errors}
-          results={}
+          results=json.loads((out/'manifest.json').read_text())
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-              for f in concurrent.futures.as_completed([pool.submit(one,l) for l in req['lines']]):
+              for f in concurrent.futures.as_completed([pool.submit(one,l) for l in req['lines'] if l['id'] not in results]):
                   lid,r=f.result(); results[lid]=r
                   (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
                   print(lid, r.get('duration',r.get('error')),flush=True)
