@@ -1,0 +1,9 @@
+BATCH: 0 already valid; 6 missing
+OK a02 gemini-3.8-flash-tts 4.66
+OK a03 gemini-3.8-flash-tts 7.58
+OK a04 gemini-3.8-flash-tts 4.0
+OK a06 gemini-3.8-flash-tts 3.85
+OK a05 gemini-3.8-flash-tts 4.64
+TIMEOUT a01 gemini-3.8-flash-tts
+OK a01 gemini-3.8-flash-lite-tts 4.28
+FINISHED: 6/6; 0 failed; fatal=False
