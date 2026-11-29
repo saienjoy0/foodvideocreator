@@ -1,0 +1,78 @@
+name: TIC Malt Sugar 17 Lines ASMR 08G SDK225
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tic-malt-sugar-17lines-08g-20261129.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: tic-malt-sugar-17lines-08g-20261129
+  cancel-in-progress: false
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install exact successful SDK
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
+      - name: Generate only approved malt sugar lines
+        run: |
+          test -n "$GEMINI_API_KEY"
+          .venv/bin/python -u - <<'PY'
+          import concurrent.futures, json, subprocess, sys, wave, hashlib, threading
+          from pathlib import Path
+          req = json.loads(r'''{"profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"落ち着いた成人男性の日本語料理ナレーション。ASMR調理音を主役に、控えめで穏やか、自然な会話速度、明瞭な発音。早口や絶叫は避け、承認済み本文だけを一文字も変えずに発声する。50度はごじゅうど、1000年以上はせんねんいじょうと読む。"},"lines":[{"id":"a01","text":"砂糖を使わず、お米から甘い飴を作れるって知ってた？"},{"id":"a02","text":"秘密は、この発芽した麦にある。"},{"id":"a03","text":"傷んだ芽を取り除き、石臼で細かく砕いていく。"},{"id":"a04","text":"麦の芽には、デンプンを糖に変える酵素が含まれている。"},{"id":"a05","text":"蒸したもち米を50度まで冷ます。"},{"id":"a06","text":"砕いた麦芽を加えて、よく混ぜ合わせる。"},{"id":"a07","text":"ぬるま湯を加え、一晩寝かせる。"},{"id":"a08","text":"その間に、もち米のデンプンが糖へと変わっていく。"},{"id":"a09","text":"甘くなった汁をこし取る。"},{"id":"a10","text":"実は日本でも、1000年以上前から麦芽を使った水飴が作られていた。"},{"id":"a11","text":"汁を沸騰させたら、弱火でじっくり煮詰める。"},{"id":"a12","text":"水分が蒸発するにつれて、飴のような粘りが出てくる。"},{"id":"a13","text":"旗のように垂れたら、煮詰め終わりの目安だ。"},{"id":"a14","text":"こうして、砂糖を加えずに麦芽糖ができあがる。"},{"id":"a15","text":"さらに、乾燥させたもち米と落花生を加える。"},{"id":"a16","text":"飴が冷えて固まる前に、手早く混ぜて型に入れる。"},{"id":"a17","text":"しっかり押し固め、冷めたら食べやすい大きさに切り分ける。"}]}''')
+          assert len(req['lines']) == 17
+          out = Path('voice_outputs/tic_malt_sugar_17lines_20261129')
+          out.mkdir(parents=True, exist_ok=True)
+          (out/'request.json').write_text(json.dumps(req,ensure_ascii=False,indent=2),encoding='utf-8')
+          stop = threading.Event()
+          def generate(line):
+              path = out/(line['id']+'.wav')
+              errors=[]
+              for model in ['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+                  if stop.is_set(): break
+                  if path.exists(): path.unlink()
+                  try:
+                      p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=150 if model!='gemini-2.5-flash-preview-tts' else 90)
+                      if p.returncode:
+                          err=(p.stderr or p.stdout)[-500:]
+                          errors.append(err)
+                          if 'API_KEY_INVALID' in err or 'monthly spending cap' in err:
+                              stop.set()
+                              break
+                          continue
+                      with wave.open(str(path),'rb') as w:
+                          assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,24000)
+                          n=w.getnframes()
+                          assert n>4800 and len(w.readframes(n))==2*n
+                      result=dict(line,model=model,seconds=n/24000,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                      print('OK',result,flush=True)
+                      return result
+                  except Exception as exc:
+                      errors.append(str(exc))
+              if path.exists(): path.unlink()
+              print('FAILED',line['id'],errors,flush=True)
+              return dict(line,errors=errors)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results=list(pool.map(generate,req['lines']))
+          (out/'manifest.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+          if any('errors' in r for r in results): raise SystemExit(1)
+          PY
+      - name: Upload WAVs and manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-voice-malt-sugar-17lines-${{ github.run_id }}
+          path: voice_outputs/tic_malt_sugar_17lines_20261129/
+          if-no-files-found: warn
+          retention-days: 30
