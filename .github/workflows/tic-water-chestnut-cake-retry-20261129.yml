@@ -1,0 +1,71 @@
+name: TIC Water Chestnut Cake bounded retry
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: tic-water-chestnut-cake-retry-controller
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check latest case-specific run and retry transient failures
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow=tic-water-chestnut-cake-08g-20261129.yml
+          id=$(gh run list --workflow "$workflow" --branch main --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          test -n "$id" || exit 0
+          gh api "repos/$GH_REPO/actions/runs/$id" > run.json
+          status=$(jq -r .status run.json)
+          conclusion=$(jq -r .conclusion run.json)
+          attempt=$(jq -r .run_attempt run.json)
+          sha=$(jq -r .head_sha run.json)
+          if [ "$sha" != "275b4cb3efc571a52b54967d89ce3870bf8465a2" ]; then
+            echo "Not the approved retry revision; no action."
+            exit 0
+          fi
+          if [ "$status" != completed ] || [ "$conclusion" = success ]; then
+            echo "Active or successful; no retry."
+            exit 0
+          fi
+          if [ "$conclusion" != failure ] && [ "$conclusion" != cancelled ] && [ "$conclusion" != timed_out ]; then exit 0; fi
+          if [ "$attempt" -ge 4 ]; then
+            echo "Retry limit reached; manual investigation required."
+            exit 0
+          fi
+          if ! gh run view "$id" --log > run.log; then
+            echo "Cannot inspect logs; skip this check."
+            exit 0
+          fi
+          if grep -Eiq 'API_KEY_INVALID|monthly spending cap|billing account.*disabled' run.log; then
+            echo "Permanent credential or billing issue; no retry."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import re, datetime, sys
+          latest = None
+          for line in open('run.log',encoding='utf-8',errors='replace'):
+              if 'retryDelay' not in line:
+                  continue
+              match = re.search(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)',line)
+              delays = re.findall(r"retryDelay['\"]?\s*:\s*['\"]?(\d+(?:\.\d+)?)s",line)
+              if match and delays:
+                  ts = datetime.datetime.fromisoformat(match.group(1).replace('Z','+00:00'))
+                  t = ts + datetime.timedelta(seconds=max(map(float,delays)))
+                  latest = max(latest,t) if latest else t
+          if latest and datetime.datetime.now(datetime.timezone.utc) < latest:
+              print('Provider retry delay still active; no retry.')
+              open('defer','w').close()
+          PY
+          if [ -f defer ]; then exit 0; fi
+          gh run rerun "$id" --failed
+          echo "Requested retry for run $id"
