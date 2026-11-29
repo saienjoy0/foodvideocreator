@@ -46,7 +46,7 @@ jobs:
             echo "Cannot inspect logs; skip this check."
             exit 0
           fi
-          if grep -Eiq 'API_KEY_INVALID|monthly spending cap|billing account.*disabled' run.log; then
+          if grep -Ei 'FAILED c[0-9]{2} |Gemini TTS generation failed:' run.log | grep -Eiq 'API_KEY_INVALID|monthly spending cap|billing account.*disabled'; then
             echo "Permanent credential or billing issue; no retry."
             exit 0
           fi
