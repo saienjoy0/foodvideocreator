@@ -30,12 +30,12 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -q 'google-genai==2.25.0'
           .venv/bin/python -c 'import importlib.metadata; assert importlib.metadata.version("google-genai") == "2.25.0"'
-      - name: Restore verified a02
+      - name: Restore verified a01 and a02
         uses: actions/download-artifact@v8
         with:
           repository: saienjoy0/foodvideocreator
-          run-id: 46228071308
-          artifact-ids: '15297396027'
+          run-id: 46230341519
+          artifact-ids: '15297214325'
           github-token: ${{ github.token }}
           path: voice_outputs/tic_egg_meat_roll_20261129_retry
       - name: Generate approved narration without speed processing
@@ -60,7 +60,7 @@ jobs:
                   print('REUSED',line['id'],n/24000,flush=True)
                   return old
               errors=[]
-              for model in ['gemini-3.1-flash-tts-preview','gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+              for model in ['gemini-3.1-flash-tts-preview','gemini-2.5-flash-preview-tts','gemini-3.1-flash-tts-preview','gemini-3.8-flash-lite-tts']:
                   try:
                       p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps({'text':line['text'],'output_path':str(path.resolve()),'profile':dict(req['profile'],model=model)},ensure_ascii=False),text=True,capture_output=True,timeout=180)
                       if p.returncode:
