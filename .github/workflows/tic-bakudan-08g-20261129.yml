@@ -10,7 +10,7 @@ permissions:
 jobs:
   synthesize:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
@@ -36,7 +36,36 @@ jobs:
           cat > voice_outputs/tic-bakudan-20261129/request.json <<'JSON'
           {"text":"中国のばくだん巻き。\n揚げ串を包む、\n子どもの頃の懐かしい屋台グルメ。","output_path":"voice_outputs/tic-bakudan-20261129/narration.wav","profile":{"model":"gemini-3.8-flash-tts","voice_name":"Puck","style":"成人男性の親しみやすい料理屋台紹介。明るく聞き取りやすい自然な会話速度。過剰に叫ばず、句読点の間は短く自然に。早口や強制高速化は一切しない。本文だけを一文字も変えず読み上げる。"}}
           JSON
-          .venv/bin/python examples/gemini_voice_command.py < voice_outputs/tic-bakudan-20261129/request.json > voice_outputs/tic-bakudan-20261129/result.json
+          .venv/bin/python -u - <<'PY'
+          import json, subprocess, sys, wave
+          from pathlib import Path
+          out=Path('voice_outputs/tic-bakudan-20261129')
+          req=json.loads((out/'request.json').read_text())
+          for model in ['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-2.5-flash-preview-tts']:
+              req['profile']['model']=model
+              print('TRY',model,flush=True)
+              try:
+                  p=subprocess.run([sys.executable,'examples/gemini_voice_command.py'],input=json.dumps(req,ensure_ascii=False),text=True,capture_output=True,timeout=120)
+              except subprocess.TimeoutExpired:
+                  print('TIMEOUT',model,flush=True)
+                  continue
+              if p.returncode:
+                  print(p.stderr[-1000:],flush=True)
+                  if 'API_KEY_INVALID' in p.stderr or 'monthly spending cap' in p.stderr:
+                      raise SystemExit('Credential or spending limit; stop retries')
+                  continue
+              with wave.open(str(out/'narration.wav'),'rb') as w:
+                  duration=w.getnframes()/w.getframerate()
+              print('WAV duration',duration,flush=True)
+              if not 0 < duration <= 8.4:
+                  (out/'narration.wav').unlink()
+                  print('Duration exceeds video; no speed-up allowed',flush=True)
+                  continue
+              (out/'result.json').write_text(p.stdout)
+              break
+          else:
+              raise SystemExit('No valid in-duration WAV')
+          PY
           python3 - <<'PY'
           import wave
           with wave.open('voice_outputs/tic-bakudan-20261129/narration.wav','rb') as f:
