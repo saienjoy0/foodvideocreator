@@ -19,6 +19,12 @@ def _cmd(value: str | None) -> list[str] | None:
 
 
 def providers_for(args):
+    if os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
+        from .v11_provider import GeminiAIProvider,GeminiImageProvider
+        from .v11_actions_bridge import ActionsVoiceProvider
+        import sys
+        os.environ.setdefault("FVC_FINAL_INSPECT",shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters final")
+        return GeminiAIProvider(),ActionsVoiceProvider(),GeminiImageProvider()
     ai_cmd=_cmd(args.ai_command or os.environ.get("FVC_AI_COMMAND"))
     voice_cmd=_cmd(args.voice_command or os.environ.get("FVC_VOICE_COMMAND"))
     image_cmd=_cmd(args.image_command or os.environ.get("FVC_IMAGE_COMMAND"))
