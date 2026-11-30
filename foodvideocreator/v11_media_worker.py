@@ -64,7 +64,7 @@ def execute(root,raw):
             raise RuntimeError("MEDIA_SOURCE_MANIFEST_INVALID")
         base=shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters "
         os.environ["FVC_PREPROCESS_CLEAN"]=base+"clean"
-        state=run_job([incoming/n for n in names],work,base+"analyze",shlex.quote(sys.executable)+" -m foodvideocreator.preprocess_render",base+"inspect",attempts=2,timeout=3600)
+        state=run_job([incoming/n for n in names],work,base+"analyze",shlex.quote(sys.executable)+" -m foodvideocreator.preprocess_render",base+"inspect",attempts=3,timeout=3600)
         # Include original source identities, not a second copy of source bytes.
         # Rebase every local path in the state to an explicit archive path token.
         def rebase(v):
