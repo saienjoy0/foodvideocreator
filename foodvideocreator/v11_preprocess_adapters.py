@@ -28,7 +28,7 @@ def _authorized():
 
 def _models(inspect=False):
     primary=os.getenv("FVC_ANALYZE_MODEL","gemini-2.5-flash")
-    second=os.getenv("FVC_INSPECT_MODEL","gemini-2.5-pro")
+    second=os.getenv("FVC_INSPECT_MODEL","gemini-3-flash-preview")
     if inspect and primary==second: raise RuntimeError("INDEPENDENT_MODEL_REQUIRED")
     return GeminiJSON(second if inspect else primary)
 
