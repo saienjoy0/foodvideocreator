@@ -42,7 +42,8 @@ def require_final(path, master_state, *, approved_video_sha, approved_thumbnail_
         return None
     cmd = os.getenv("FVC_FINAL_INSPECT")
     spool=os.getenv("FVC_GEMINI_REMOTE_SPOOL","").strip()
-    if not spool and (not cmd or cmd == os.getenv("FVC_PREPROCESS_RENDER")):
+    local_first=os.getenv("FVC_CHAT_LOCAL_FIRST")=="1"
+    if (not spool or local_first) and (not cmd or cmd == os.getenv("FVC_PREPROCESS_RENDER")):
         raise RuntimeError("FINAL_INDEPENDENT_INSPECTOR_REQUIRED")
     p = Path(path).resolve()
     digest = sha(p)
@@ -54,7 +55,7 @@ def require_final(path, master_state, *, approved_video_sha, approved_thumbnail_
              "analysis":master_state["analysis"],"approved_video_path":str(approved_video_path) if approved_video_path else None,
              "approved_thumbnail_path":str(approved_thumbnail_path) if approved_thumbnail_path else None,
              "approved_text":approved_text}
-    if spool:
+    if spool and not local_first:
         from .v11_remote_gemini import canonical
         import hashlib
         from .v11_voice_transport import write_private
