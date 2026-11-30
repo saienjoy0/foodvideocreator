@@ -1,0 +1,120 @@
+"""GitHub worker for authorized stage00 and independent final QA.
+
+No plaintext media or credentials in output logs. The worker receives only a
+fixed operation, verified archive and explicit authorization. No user command
+or executable path is accepted.
+"""
+from __future__ import annotations
+import argparse
+import base64
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+from .v11_ephemeral_voice import init,REPO,BRANCH
+from .v11_media_transport import INPUT_MAX,OUTPUT_MAX,CHUNK,open_input,unpack,pack,seal_output
+from .preprocess_gate import run_job,sha,semantic_errors,probe
+from .v11_voice_transport import aad
+
+def read_remote(path):
+    p=subprocess.run(["gh","api",f"repos/{REPO}/contents/{path}?ref={BRANCH}"],capture_output=True,text=True,timeout=45)
+    if p.returncode:return None
+    x=json.loads(p.stdout)
+    if x.get("encoding")!="base64" or x.get("size",0)>800000:raise RuntimeError("MEDIA_REMOTE_FILE_LIMIT")
+    return base64.b64decode(x["content"],validate=False)
+
+def receive(job,root,wait=900):
+    aad(job,"media-session");deadline=time.monotonic()+wait
+    prefix=f"v11_media_requests/{job}"
+    while time.monotonic()<deadline:
+        data=read_remote(prefix+"/header.json")
+        if data is None:time.sleep(5);continue
+        header=json.loads(data)
+        count=len(header["chunks"])
+        if not 1<=count<=(INPUT_MAX+16+CHUNK-1)//CHUNK:raise RuntimeError("MEDIA_CHUNK_COUNT")
+        chunks=[]
+        for i in range(count):
+            s=read_remote(prefix+f"/part_{i:04d}.b64")
+            if s is None:break
+            chunks.append(base64.b64decode(s,validate=True))
+        if len(chunks)==count:
+            return open_input(header,chunks,(root/"private.pem").read_bytes(),job,os.environ["GITHUB_RUN_ID"],os.environ["GITHUB_SHA"])
+        time.sleep(5)
+    raise RuntimeError("MEDIA_REQUEST_WAIT_EXPIRED")
+
+def execute(root,raw):
+    root=Path(root)
+    incoming=root/"input"
+    m=unpack(raw,incoming,INPUT_MAX)
+    meta=m["metadata"]
+    if meta.get("authorized") is not True:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
+    os.environ["FVC_MEDIA_EDIT_AUTHORIZED"]="1"
+    from .v11_preflight import require
+    require()
+    work=root/"work";work.mkdir()
+    operation=meta.get("operation")
+    files={}
+    if operation=="stage00":
+        names=meta.get("sources")
+        if not isinstance(names,list) or not names or len(set(names))!=len(names) or set(names)!=set(m["files"]) or any(not re.fullmatch(r"source_[0-9]{3}\.(mp4|mov|mkv|webm|avi|m4v)",n) for n in names):
+            raise RuntimeError("MEDIA_SOURCE_MANIFEST_INVALID")
+        base=shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters "
+        os.environ["FVC_PREPROCESS_CLEAN"]=base+"clean"
+        state=run_job([incoming/n for n in names],work,base+"analyze",shlex.quote(sys.executable)+" -m foodvideocreator.preprocess_render",base+"inspect",attempts=2,timeout=3600)
+        # Include original source identities, not a second copy of source bytes.
+        # Rebase every local path in the state to an explicit archive path token.
+        def rebase(v):
+            if isinstance(v,str):
+                for prefix,alias in ((str(incoming)+os.sep,"input/"),(str(work)+os.sep,"work/")):
+                    if v.startswith(prefix):return alias+v[len(prefix):]
+                return v
+            if isinstance(v,list):return [rebase(x) for x in v]
+            if isinstance(v,dict):return {k:rebase(x) for k,x in v.items()}
+            return v
+        if state["status"]=="PASS":
+            master=Path(state["master"]);digest=sha(master)
+            if digest!=state["master_sha256"] or semantic_errors(state["attempts"][-1]["inspection"],digest,probe(master)["frames"]):
+                raise RuntimeError("MEDIA_MASTER_EVIDENCE_INVALID")
+            files["work/"+master.name]=master
+        for plan in state.get("analysis",{}).get("frame_plans",[]):
+            p=Path(plan["path"])
+            if p.is_file() and sha(p)==plan["sha256"]:files["work/"+p.name]=p
+        report=root/"state.json";report.write_text(json.dumps(rebase(state),ensure_ascii=False),encoding="utf-8")
+        files["state.json"]=report
+        status=state["status"]
+    elif operation=="final_qa":
+        if set(m["files"])!={"final.mp4","body.mp4","thumbnail.jpg","payload.json"}:raise RuntimeError("MEDIA_FINAL_MANIFEST_INVALID")
+        payload=json.loads((incoming/"payload.json").read_text())
+        from .v11_preprocess_adapters import final
+        payload.update(video=str(incoming/"final.mp4"),approved_video_path=str(incoming/"body.mp4"),approved_thumbnail_path=str(incoming/"thumbnail.jpg"))
+        result=final(payload)
+        report=root/"report.json";report.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8");files["report.json"]=report
+        from .v11_admission import FINAL_CHECKS
+        from .preprocess_gate import DETECTORS
+        n=probe(incoming/"final.mp4")["frames"]
+        status="PASS" if result["findings"]==[] and all(result["checks"].get(k)=="PASS" for k in FINAL_CHECKS) and all(sorted(result["coverage"].get(k,[]))==list(range(n)) for k in DETECTORS) else "BLOCKED"
+    else:raise RuntimeError("MEDIA_OPERATION_NOT_ALLOWED")
+    result=pack(files,{"operation":operation,"status":status,"input_files":m["files"]},OUTPUT_MAX)
+    return status,result
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("mode",choices=["init","run"]);p.add_argument("job");p.add_argument("root");p.add_argument("--output")
+    a=p.parse_args();root=Path(a.root)
+    if a.mode=="init":init(a.job,root);return 0
+    if not a.output:p.error("--output required")
+    try:
+        raw,key=receive(a.job,root)
+        status,data=execute(root,raw)
+        output=Path(a.output);output.parent.mkdir(parents=True,exist_ok=True)
+        output.write_bytes(seal_output(data,a.job,key))
+        print(json.dumps({"status":status}))
+        return 0 if status=="PASS" else 2
+    except Exception as exc:
+        # Do not print exception contents, which can contain source text.
+        print("MEDIA_WORKER_BLOCKED:"+type(exc).__name__,file=sys.stderr)
+        return 2
+if __name__=="__main__":raise SystemExit(main())
