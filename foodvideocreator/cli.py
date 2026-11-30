@@ -66,6 +66,13 @@ def main(argv=None):
     app=PipelineApp(con=con,project_id=a.project,artifact_root=a.artifacts,contract_path=a.contract,ai_provider=ai,voice_provider=voice,image_provider=image,rules_dir=a.rules,assets_dir=a.assets_dir)
     if a.cmd=="preprocess-import":
         from .preprocess_gate import run_job, sha
+        if os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
+            import sys
+            base=shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters "
+            os.environ.setdefault("FVC_PREPROCESS_ANALYZE",base+"analyze")
+            os.environ.setdefault("FVC_PREPROCESS_CLEAN",base+"clean")
+            os.environ.setdefault("FVC_PREPROCESS_INSPECT",base+"inspect")
+            os.environ.setdefault("FVC_PREPROCESS_RENDER",shlex.quote(sys.executable)+" -m foodvideocreator.preprocess_render")
         result=run_job(a.sources,a.job_dir,os.getenv("FVC_PREPROCESS_ANALYZE"),
                        os.getenv("FVC_PREPROCESS_RENDER"),os.getenv("FVC_PREPROCESS_INSPECT"),
                        attempts=a.attempts,timeout=a.timeout)
