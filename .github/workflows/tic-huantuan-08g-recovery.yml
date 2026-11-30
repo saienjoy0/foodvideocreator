@@ -1,0 +1,104 @@
+name: TIC huantuan 08G recovery
+on:
+  push:
+    branches: [tic-huantuan-08g-recovery-20261130]
+    paths: ['.github/workflows/tic-huantuan-08g-recovery.yml']
+permissions:
+  contents: write
+concurrency:
+  group: gemini-voice-batch-refs/heads/main
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      STEM: tic_huantuan_20261129_08g_retry02
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore previous output without modifying it
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin "refs/heads/voice-out/$STEM"
+          git worktree add --detach "$RUNNER_TEMP/huantuan-output" FETCH_HEAD
+      - name: Install pinned SDK
+        timeout-minutes: 5
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q google-genai==2.25.0
+      - name: Generate missing a03 only and verify all four WAVs
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python -u - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, sys, wave
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "huantuan-output"
+          stem = os.environ["STEM"]
+          req = json.loads(pathlib.Path(f"voice_batches/{stem}.json").read_text())
+          expected = {"a01":"中国の正月菓子。","a02":"もち米と水あめで作る、サクサク甘いポン菓子。","a03":"赤い飾りも、実はお米！","a04":"昔は新年のあいさつをした子供に、二つずつ配っていた。"}
+          assert [(x["id"],x["text"]) for x in req["lines"]] == list(expected.items())
+          assert req["profile"]["voice_name"] == "Puck"
+          manifest_path = root / "manifest.json"
+          manifest = json.loads(manifest_path.read_text())
+          def duration(path):
+              with wave.open(str(path), "rb") as w:
+                  assert w.getnframes() > 0
+                  assert w.getframerate() > 0
+                  assert len(w.readframes(w.getnframes())) == w.getnframes() * w.getsampwidth() * w.getnchannels()
+                  return w.getnframes()/w.getframerate()
+          def digest(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          keep = {i:digest(root/f"{i}.wav") for i in ("a01","a02","a04")}
+          for i in keep:
+              assert i in manifest and abs(duration(root/f"{i}.wav")-manifest[i]) < 0.02
+          if "a03" not in manifest or not (root/"a03.wav").exists():
+              assert os.environ.get("GEMINI_API_KEY"), "missing API secret"
+              profile = dict(req["profile"], model="gemini-3.8-flash-lite-tts")
+              tmp = pathlib.Path(os.environ["RUNNER_TEMP"]) / "huantuan-a03-candidate.wav"
+              tmp.unlink(missing_ok=True)
+              request = dict(text=expected["a03"], output_path=str(tmp), profile=profile)
+              print("a03: one Flash Lite attempt; Puck and approved text/style unchanged")
+              try:
+                  p = subprocess.run([sys.executable,"examples/gemini_voice_command.py"],input=json.dumps(request,ensure_ascii=False),text=True,capture_output=True,timeout=240)
+              except subprocess.TimeoutExpired:
+                  raise SystemExit("a03: timed out after 240s; no more retries")
+              if p.returncode:
+                  err=(p.stderr or "").replace(os.environ["GEMINI_API_KEY"],"[REDACTED]")
+                  print(err[-1200:])
+                  raise SystemExit("a03: failed; existing output unchanged")
+              result=json.loads(p.stdout)
+              assert result["model"] == profile["model"] and result["voice_name"] == "Puck"
+              seconds=duration(tmp)
+              assert 0 < seconds <= 3.0, f"a03 does not fit natural 9.0-12.0s slot: {seconds}"
+              tmp.replace(root/"a03.wav")
+              manifest["a03"]=round(seconds,3)
+              (root/"a03_recovery_metadata.json").write_text(json.dumps({"text":expected["a03"],"profile":profile,"result":result},ensure_ascii=False,indent=2)+"\n")
+          assert set(manifest)==set(expected), manifest
+          for i in expected:
+              assert abs(duration(root/f"{i}.wav")-manifest[i]) < 0.02
+          for i,h in keep.items():
+              assert digest(root/f"{i}.wav")==h
+          manifest_path.write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+"\n")
+          (root/"failed.json").write_text("{}\n")
+          print("ALL FOUR WAVS VALID:",json.dumps(manifest))
+          PY
+      - name: Publish verified output to original progress branch
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/huantuan-output"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "huantuan: verified missing a03 recovery [skip ci]"
+            git push origin "HEAD:refs/heads/voice-out/$STEM"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gemini-huantuan-08g-recovery
+          path: ${{ runner.temp }}/huantuan-output/
+          if-no-files-found: error
+          retention-days: 30
