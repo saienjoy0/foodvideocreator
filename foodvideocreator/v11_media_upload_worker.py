@@ -58,5 +58,9 @@ if __name__=="__main__":
         else:raise RuntimeError("V3_MODE")
     except Exception as exc:
         # Only a fixed error class; never print plaintext data or keys.
-        print("V3_WORKER_BLOCKED:"+type(exc).__name__,file=sys.stderr)
+        # Expose only a fixed allowlist of non-sensitive protocol failures.
+        # Other exceptions retain class-only logging.
+        safe_codes={"V3_READY_IDENTITY","V3_KEY_WAIT_EXPIRED","V3_SMOKE_MANIFEST","V3_MODE"}
+        reason=str(exc) if type(exc) is RuntimeError and str(exc) in safe_codes else type(exc).__name__
+        print("V3_WORKER_BLOCKED:"+reason,file=sys.stderr)
         raise SystemExit(2)
