@@ -64,10 +64,10 @@ def _source_frames(client,path):
     for batch in batches(path,size):
         ids=[i for i,_ in batch]
         prompt=("Inspect every actual image, not a sample. Frames are ordered and individually labelled. "
-        "Return JSON {frames:[{id:integer,scene:'content'|'product'|'outro'|'black',overlays:["
+        "Return JSON {frames:[{id:integer,scene:'content'|'product'|'outro'|'black',subject_box:[left,top,right,bottom],overlays:["
         "{kind:'subtitle'|'logo'|'account_id'|'title'|'ui'|'safety',box:[left,top,right,bottom] "
         "normalized 0..1000,text:string,translation:string in Japanese,confidence:number}],uncertain:boolean}]}. "
-        "Detect tiny or moving Chinese captions, added titles, platform marks and account IDs over the entire image. "
+        "Subject_box is normalized 0..1000 and must enclose all important hands, utensils, ingredients and finished product for this frame. For ambiguous subject return [0,0,1000,1000]. Detect tiny or moving Chinese captions, added titles, platform marks and account IDs over the entire image. "
         "Do not confuse natural writing on ingredients, tools or packaging with added overlays. "
         "Preserve safety warnings by marking safety and translating exactly. Do not invent text or a box. "
         "Scene product means final finished product shown, not an ingredient. Outro means actual advertising/follow/search UI. "
@@ -176,8 +176,9 @@ def analyze(payload):
         ending=any(rows[i]["scene"]=="product" for i in valid if ts[i]>=max(0,spans[-1][1]-15))
         # Preserve the subject, never stretch. Full-width fallback is safer than
         # an unverified crop. The independent inspector still checks framing.
-        retain=1.0
-        clips.append({"start":spans[0][0],"end":spans[-1][1],"intervals":spans,"retain_width":retain,"keep_audio":au["keep"]})
+        from .v11_framing import framing
+        crop=framing(rows,info["width"],info["height"])
+        clips.append({"start":spans[0][0],"end":spans[-1][1],"intervals":spans,**crop,"keep_audio":au["keep"]})
         screen.extend(_screen_tracks(rows,ts,info["duration"],idx))
         speech.extend({**x,"source_index":idx} for x in au["segments"])
         f=work/f"source_{idx:03d}_frames.json";f.write_text(json.dumps(rows,ensure_ascii=False),encoding="utf-8")
