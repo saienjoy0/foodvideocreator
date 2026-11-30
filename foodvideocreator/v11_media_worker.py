@@ -70,6 +70,11 @@ def execute(root,raw):
         source_identity=[{"name":n,"sha256":m["files"][n]["sha256"]} for n in names]
         restored_entries=cache.restore(incoming/"checkpoint.json",source_identity) if resume else 0
         os.environ["FVC_GEMINI_CHECKPOINT"]=str(cache.root)
+        # Long-running media differs from interactive RPC: allow a full provider
+        # cooldown while retaining exact validated cache entries and finite retries.
+        os.environ.setdefault("FVC_GEMINI_MIN_INTERVAL","30")
+        os.environ.setdefault("FVC_GEMINI_RETRY_WAIT","600")
+        os.environ.setdefault("FVC_GEMINI_RATE_FLOOR","60")
         base=shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters "
         os.environ["FVC_PREPROCESS_CLEAN"]=base+"clean"
         state=run_job([incoming/n for n in names],work,base+"analyze",shlex.quote(sys.executable)+" -m foodvideocreator.preprocess_render",base+"inspect",attempts=3,timeout=3600)
@@ -94,6 +99,9 @@ def execute(root,raw):
         checkpoint=root/"checkpoint.json"
         state["checkpoint_entries"]=cache.export(checkpoint,source_identity)
         state["checkpoint_restored_entries"]=restored_entries
+        events=cache.root/"rate_events.jsonl"
+        if events.is_file():
+            state["rate_events"]=[json.loads(line) for line in events.read_text().splitlines()]
         if state["status"]!="PASS":files["checkpoint.json"]=checkpoint
         report=root/"state.json";report.write_text(json.dumps(rebase(state),ensure_ascii=False),encoding="utf-8")
         files["state.json"]=report

@@ -111,10 +111,10 @@ def retry_after(exc):
                 if match:return min(86400,float(match.group(1)))
     return None
 
-def retry_delay(exc,attempt,remaining):
+def retry_delay(exc,attempt,remaining,rate_floor=0):
     code=status_code(exc)
     if code not in (429,500,502,503,504):return None
-    delay=max((10,30,60)[min(attempt,2)],retry_after(exc) or 0)
+    delay=max((10,30,60)[min(attempt,2)],retry_after(exc) or 0,rate_floor*(2**min(attempt,2)) if code==429 else 0)
     return delay if delay<=remaining else None
 
 def deferred(exc):
@@ -134,3 +134,17 @@ def pace(root,interval):
         wait=min(interval,max(0,last+interval-time.monotonic()))
         if wait:time.sleep(wait)
         f.seek(0);f.truncate();f.write(str(time.monotonic()));f.flush()
+
+
+def rate_event(root,model,exc,attempt,delay,remaining):
+    """Persist only numeric/allowlisted diagnostics; never store raw API errors."""
+    if not root:return
+    path=Path(root)/"rate_events.jsonl"
+    if path.exists() and path.stat().st_size>=128*1024:return
+    code=status_code(exc)
+    hint=retry_after(exc)
+    event={"model":model if re.fullmatch(r"gemini-[a-z0-9.-]{1,64}",model) else "other",
+           "status":code,"attempt":attempt+1,"retry_after_seconds":hint,
+           "chosen_delay_seconds":delay,"remaining_wait_seconds":remaining}
+    with path.open("a",encoding="utf-8") as f:
+        f.write(json.dumps(event,allow_nan=False,separators=(",",":"))+"\n");f.flush();os.fsync(f.fileno())

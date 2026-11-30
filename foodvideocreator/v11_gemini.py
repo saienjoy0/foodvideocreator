@@ -4,7 +4,7 @@ import json
 import os
 import time
 import subprocess
-from .v11_gemini_resilience import Checkpoint,request_key,pace,retry_delay,deferred,status_code
+from .v11_gemini_resilience import Checkpoint,request_key,pace,retry_delay,deferred,status_code,rate_event
 from pathlib import Path
 
 class GeminiJSON:
@@ -20,7 +20,8 @@ class GeminiJSON:
         self.pending=None
         self.min_interval=float(os.getenv("FVC_GEMINI_MIN_INTERVAL","2"))
         self.retry_wait=float(os.getenv("FVC_GEMINI_RETRY_WAIT","45"))
-        if not 0<=self.min_interval<=60 or not 0<=self.retry_wait<=180:raise ValueError("invalid rate-limit budget")
+        self.rate_floor=float(os.getenv("FVC_GEMINI_RATE_FLOOR","0"))
+        if not 0<=self.min_interval<=60 or not 0<=self.retry_wait<=600 or not 0<=self.rate_floor<=120:raise ValueError("invalid rate-limit budget")
         if self.remote_spool:return
         from importlib.metadata import version
         if version("google-genai")!="2.25.0":
@@ -102,7 +103,8 @@ class GeminiJSON:
                 status=status_code(exc)
                 code=deferred(exc)
                 if code:
-                    delay=retry_delay(exc,attempt,remaining) if attempt<2 else None
+                    delay=retry_delay(exc,attempt,remaining,self.rate_floor) if attempt<2 else None
+                    rate_event(self.cache_root,self.model,exc,attempt,delay,remaining)
                     if delay is None:raise RuntimeError(code) from None
                     time.sleep(delay);remaining-=delay;continue
                 if status in (400,401,403,404) or attempt==2:

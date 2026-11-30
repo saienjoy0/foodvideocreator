@@ -127,3 +127,25 @@ def test_encrypted_resume_cross_session_reuses_only_authenticated_cache(tmp_path
     (old/"result/checkpoint.json").write_text("{}")
     with pytest.raises(RuntimeError,match="RESTORED_FILE_CHANGED"):
         c.prepare_resume(previous,old,sess,newjob,2,head,tmp_path/"bad",authorized=True)
+
+
+def test_stage00_long_cooldown_respects_retry_after_and_records_safe_diagnostics(tmp_path,monkeypatch):
+    client,calls=fake_client(tmp_path,monkeypatch,[RateError(75),RateError(90),{"ok":True}])
+    client.retry_wait=600;client.rate_floor=60
+    waits=[];monkeypatch.setattr(g.time,"sleep",waits.append)
+    assert client.ask("private prompt")=={"ok":True}
+    assert waits==[75,120] and len(calls)==3
+    events=[json.loads(line) for line in (client.cache.root/"rate_events.jsonl").read_text().splitlines()]
+    assert [e["status"] for e in events]==[429,429]
+    assert [e["retry_after_seconds"] for e in events]==[75,90]
+    assert [e["chosen_delay_seconds"] for e in events]==[75,120]
+    assert "private prompt" not in json.dumps(events)
+
+def test_excessive_quota_delay_remains_bounded(tmp_path,monkeypatch):
+    client,calls=fake_client(tmp_path,monkeypatch,[RateError(7200)])
+    client.retry_wait=600;client.rate_floor=60
+    waits=[];monkeypatch.setattr(g.time,"sleep",waits.append)
+    with pytest.raises(RuntimeError,match="GEMINI_RATE_LIMIT_DEFERRED"):client.ask("x")
+    assert not waits and len(calls)==1
+    event=json.loads((client.cache.root/"rate_events.jsonl").read_text())
+    assert event["retry_after_seconds"]==7200 and event["chosen_delay_seconds"] is None
