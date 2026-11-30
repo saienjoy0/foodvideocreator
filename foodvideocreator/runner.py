@@ -87,6 +87,11 @@ class PipelineApp:
         return {"gate_id":gate_id,"presentation_id":pres,"artifact_id":art["artifact_id"],"artifact_sha256":art["sha256"],"gate_name":gate_name}
 
     def execute(self, step_name:str, **kwargs:Any)->dict[str,Any]:
+        from .v11_admission import enabled, require_master
+        if enabled():
+            main = latest_asset(self.con, self.project_id, "MAIN_SOURCE")
+            if not main: raise RuntimeError("PREPROCESS_MASTER_REQUIRED")
+            require_master(main["path"], main["metadata"])
         if step_name=="SELECTION_CONFIRM" and "ranks" in kwargs: set_directive(self.con,self.project_id,"RANK_SELECTION",kwargs["ranks"])
         self.engine.ensure_data(self.con,self.project_id,step_name); self.engine.ensure_controls(self.con,self.project_id,step_name); self.engine.ensure_directives(self.con,self.project_id,step_name)
         set_state(self.con,self.project_id,step_name,"RUNNING"); self.con.commit()
