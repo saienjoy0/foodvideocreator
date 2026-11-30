@@ -124,8 +124,8 @@ class PipelineApp:
         elif step_name in {"PUBLISHING_A","PUBLISHING_B"}: result=run_publishing(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,route=step_name[-1],rule_bundle=rule_bundle)
         elif step_name=="BASE_COPY": result=run_base_copy(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,product_info=kwargs.get("product_info",{}),rule_bundle=rule_bundle)
         elif step_name=="BASE_IMAGES": result=run_base_images(self.con,project_id=self.project_id,artifact_root=self.artifact_root)
-        elif step_name=="THUMBNAIL_BG": result=run_thumbnail_bg(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,image_provider=self.image,force_mode=kwargs.get("force_mode"),rule_bundle=rule_bundle)
-        elif step_name=="THUMBNAIL_TEXT": result=run_thumbnail_text(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,copy_lines=kwargs.get("copy_lines"),rule_bundle=rule_bundle)
+        elif step_name=="THUMBNAIL_BG": result=run_thumbnail_bg(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,image_provider=self.image,force_mode=kwargs.get("force_mode"),assets_dir=self.assets_dir,rule_bundle=rule_bundle)
+        elif step_name=="THUMBNAIL_TEXT": result=run_thumbnail_text(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,copy_lines=kwargs.get("copy_lines"),assets_dir=self.assets_dir,rule_bundle=rule_bundle)
         elif step_name=="FINAL": result=run_final(self.con,project_id=self.project_id,artifact_root=self.artifact_root,rule_bundle=rule_bundle)
         else: raise KeyError(step_name)
         if enabled():
