@@ -339,7 +339,7 @@ def main(argv=None):
     try:
         if a.operation in {"analyze","inspect","final"}:
             from .v11_preflight import require
-            require(require_authorization=a.operation!="final")
+            require(require_authorization=a.operation!="final",allow_remote_spool=True)
         result=globals()[a.operation](payload)
         print(json.dumps(result,ensure_ascii=False));return 0
     except Exception as exc:
