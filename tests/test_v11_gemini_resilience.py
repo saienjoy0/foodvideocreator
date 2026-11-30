@@ -1,0 +1,83 @@
+import json
+from types import SimpleNamespace
+import pytest
+from foodvideocreator import v11_gemini_resilience as r
+from foodvideocreator import v11_gemini as g
+from foodvideocreator import preprocess_gate as gate
+
+def fake_client(tmp_path,monkeypatch,answers,model="gemini-2.5-flash"):
+    monkeypatch.setenv("FVC_GEMINI_REMOTE_SPOOL",str(tmp_path/"spool"))
+    monkeypatch.setenv("FVC_GEMINI_CHECKPOINT",str(tmp_path/"cache"))
+    monkeypatch.setenv("FVC_GEMINI_MIN_INTERVAL","0")
+    monkeypatch.setenv("FVC_GEMINI_RETRY_WAIT","45")
+    client=g.GeminiJSON(model)
+    client.remote_spool=""
+    calls=[]
+    def generate_content(**kwargs):
+        calls.append(kwargs["model"])
+        answer=answers.pop(0)
+        if isinstance(answer,Exception):raise answer
+        return SimpleNamespace(text=json.dumps(answer))
+    client.client=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    client.types=SimpleNamespace(GenerateContentConfig=lambda **kw:kw)
+    return client,calls
+
+class RateError(Exception):
+    code=429
+    def __init__(self,delay=None):
+        self.response=SimpleNamespace(headers={"Retry-After":str(delay)}) if delay is not None else None
+
+def test_cache_only_explicitly_accepted_and_exact_request(tmp_path,monkeypatch):
+    client,calls=fake_client(tmp_path,monkeypatch,[{"frames":[1]},{"frames":[2]},{"frames":[3]}])
+    p=[(b"same","image/jpeg")]
+    assert client.ask("inspect",p,checkpoint=True)=={"frames":[1]}
+    # Unvalidated response is not remembered.
+    assert client.ask("inspect",p,checkpoint=True)=={"frames":[2]}
+    client.remember()
+    assert client.ask("inspect",p,checkpoint=True)=={"frames":[2]}
+    assert client.cache_hits==1 and len(calls)==2
+    assert client.ask("inspect",[(b"different","image/jpeg")],checkpoint=True)=={"frames":[3]}
+    assert len(calls)==3
+    assert r.request_key("gemini-2.5-flash","inspect",p,False)!=r.request_key("gemini-3-flash-preview","inspect",p,False)
+
+def test_bounded_rate_limit_and_retry_after(tmp_path,monkeypatch):
+    client,calls=fake_client(tmp_path,monkeypatch,[RateError(),RateError(),RateError()])
+    waits=[];monkeypatch.setattr(g.time,"sleep",waits.append)
+    with pytest.raises(RuntimeError,match="GEMINI_RATE_LIMIT_DEFERRED"):client.ask("x")
+    assert waits==[10,30] and len(calls)==3
+    client,calls=fake_client(tmp_path,monkeypatch,[RateError(180)])
+    with pytest.raises(RuntimeError,match="GEMINI_RATE_LIMIT_DEFERRED"):client.ask("x")
+    assert len(calls)==1 and waits==[10,30]
+
+def test_export_restore_source_bound_and_tamper_rejected(tmp_path):
+    c=r.Checkpoint(tmp_path/"one")
+    k=r.request_key("model","test",[(b"abc","image/jpeg")],False)
+    c.put(k,{"response":"actual-test"})
+    cp=tmp_path/"checkpoint.json";identity=[{"name":"source_000.mp4","sha256":"a"*64}]
+    assert c.export(cp,identity)==1
+    restored=r.Checkpoint(tmp_path/"two")
+    assert restored.restore(cp,identity)==1 and restored.get(k)=={"response":"actual-test"}
+    with pytest.raises(RuntimeError,match="SOURCE_MISMATCH"):restored.restore(cp,[{"name":"source_000.mp4","sha256":"b"*64}])
+    x=json.loads(cp.read_text());x["entries"][0]["response"]["response"]="changed";cp.write_text(json.dumps(x))
+    with pytest.raises(RuntimeError,match="CHECKPOINT_INVALID"):restored.restore(cp,identity)
+
+def test_quota_deferral_reuses_exact_candidate_without_repair(tmp_path,monkeypatch):
+    src=tmp_path/"source.mp4";src.write_bytes(b"source")
+    calls=[];remaining=[True]
+    def call(cmd,payload,timeout):
+        calls.append(cmd)
+        if cmd=="analyze":return {"source_sha256":[gate.sha(src)],"audio_expected":False,"screen_text":[],"speech":[],"transcript_status":"PASS","timeline":[{}]}
+        if cmd=="render":
+            from pathlib import Path
+            Path(payload["output"]).write_bytes(b"render");return {"ok":True}
+        if remaining.pop(0) if remaining else False:raise gate.AdapterBlocked("GEMINI_RATE_LIMIT_DEFERRED")
+        return {"sha256":payload["sha256"],"coverage":{k:[0] for k in gate.DETECTORS},"checks":{k:"PASS" for k in gate.CHECKS},"findings":[]}
+    monkeypatch.setattr(gate,"call",call)
+    monkeypatch.setattr(gate,"mechanical",lambda p,a:({"frames":1},[]))
+    args=([src],tmp_path/"job","analyze","render","inspect")
+    state=gate.run_job(*args,attempts=3)
+    assert state["status"]=="BLOCKED" and state["reason"]=="GEMINI_RATE_LIMIT_DEFERRED"
+    assert calls==["analyze","render","inspect"]
+    state=gate.run_job(*args,attempts=3)
+    assert state["status"]=="PASS" and calls==["analyze","render","inspect","inspect"]
+    assert state["attempts"][-1]["reused_candidate_from"]==1
