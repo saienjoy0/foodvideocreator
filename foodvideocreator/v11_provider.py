@@ -138,17 +138,25 @@ class GeminiAIProvider(AIProvider):
 
 class GeminiImageProvider(ImageProvider):
     def reconstruct_food_background(self,source_path,output_path,payload):
-        g=_model();model=os.getenv("FVC_IMAGE_MODEL","gemini-3.1-flash-image")
+        g=_model()
+        preferred=os.getenv("FVC_IMAGE_MODEL","gemini-3.1-flash-image-preview")
+        models=list(dict.fromkeys([preferred,"gemini-3.1-flash-image-preview","gemini-2.5-flash-image","gemini-3-pro-image-preview"]))
         prompt=("実際の主役の同一性を保つ、縦9:16の迫力あるShorts背景。大胆に接写・断面・層・動き・色を再構成。"
                 "新しい料理や具材、別の技を創作しない。文字、ロゴ、UI、黒帯は入れない。画像だけ生成。")
         parts=[prompt,g.image(source_path)]
-        response=g.client.models.generate_content(model=model,contents=parts,
-            config=g.types.GenerateContentConfig(response_modalities=["IMAGE"],image_config=g.types.ImageConfig(aspect_ratio="9:16")))
-        images=[p.inline_data.data for c in response.candidates or [] for p in c.content.parts or []
-                if p.inline_data and str(p.inline_data.mime_type).startswith("image/")]
-        if len(images)!=1:raise RuntimeError("V11_IMAGE_GENERATION_FAILED")
-        with Image.open(io.BytesIO(images[0])) as im:
-            if abs(im.width/im.height-9/16)>.025:raise RuntimeError("V11_IMAGE_WRONG_ASPECT")
-            out=ImageOps.fit(im.convert("RGB"),(1080,1920),Image.Resampling.LANCZOS)
-            out.save(output_path,quality=97,subsampling=0)
-        return {"mode":"B","generated":True,"model":model,"same_subject_requires_independent_qa":True}
+        errors={}
+        for model in models:
+            try:
+                response=g.client.models.generate_content(model=model,contents=parts,
+                    config=g.types.GenerateContentConfig(response_modalities=["IMAGE"],image_config=g.types.ImageConfig(aspect_ratio="9:16")))
+                images=[p.inline_data.data for c in response.candidates or [] if c.content
+                        for p in c.content.parts or [] if p.inline_data and str(p.inline_data.mime_type).startswith("image/")]
+                if len(images)!=1:raise RuntimeError("V11_IMAGE_GENERATION_FAILED")
+                with Image.open(io.BytesIO(images[0])) as im:
+                    if abs(im.width/im.height-9/16)>.025:raise RuntimeError("V11_IMAGE_WRONG_ASPECT")
+                    out=ImageOps.fit(im.convert("RGB"),(1080,1920),Image.Resampling.LANCZOS)
+                    out.save(output_path,quality=97,subsampling=0)
+                return {"mode":"B","generated":True,"model":model,"same_subject_requires_independent_qa":True,"failed_models":errors}
+            except Exception as exc:
+                errors[model]=type(exc).__name__+":"+str(getattr(exc,"code",""))
+        raise RuntimeError("V11_IMAGE_GENERATION_ALL_MODELS_BLOCKED:"+json.dumps(errors)) from None
