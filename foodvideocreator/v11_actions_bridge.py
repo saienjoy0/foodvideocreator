@@ -98,7 +98,14 @@ def synthesize_batch(request,output_dir,*,max_wait=3600):
 
 class ActionsVoiceProvider:
     def synthesize_batch(self,request,output_dir):
-        return synthesize_batch(request,output_dir)
+        root=Path(output_dir)
+        if (root/"ephemeral_bridge.json").exists():
+            from .v11_actions_ephemeral_bridge import synthesize_batch as ephemeral
+            return ephemeral(request,output_dir)
+        if (root/"bridge.json").exists() or os.getenv("FVC_VOICE_TRANSPORT")=="static":
+            return synthesize_batch(request,output_dir)
+        from .v11_actions_ephemeral_bridge import synthesize_batch as ephemeral
+        return ephemeral(request,output_dir)
     def synthesize(self,text,output_path,profile):
         import shutil
         req={"profile":profile,"lines":[{"id":"a001","text":text}]}
