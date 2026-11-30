@@ -1,0 +1,73 @@
+name: TIC v11 encrypted Gemini TTS
+on:
+  push:
+    branches: [tic-preprocess-qa-20261130]
+    paths: ['v11_voice_inbox/*.enc.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tic-v11-encrypted-voice
+  cancel-in-progress: false
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TIC_V11_TRANSPORT_PRIVATE_KEY: ${{ secrets.TIC_V11_TRANSPORT_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned SDK and transport
+        run: python -m pip install 'google-genai==2.25.0' 'cryptography>=44,<48'
+      - name: Resolve encrypted request
+        id: request
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- v11_voice_inbox/)
+          [[ "${#files[@]}" == 1 ]]
+          file="${files[0]}"
+          [[ "$file" =~ ^v11_voice_inbox/[a-f0-9]{32}\.enc\.json$ ]]
+          test -f "$file"
+          job="$(basename "$file" .enc.json)"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+      - name: Restore last encrypted checkpoint if this run is retried
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB: ${{ steps.request.outputs.job }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tic-resume"
+          if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]]; then
+            previous=$((GITHUB_RUN_ATTEMPT-1))
+            gh run download "$GITHUB_RUN_ID" --name "tic-v11-$JOB-attempt-$previous" --dir "$RUNNER_TEMP/tic-resume"
+          fi
+      - name: Generate missing WAVs, automatically switch model
+        env:
+          REQUEST: ${{ steps.request.outputs.file }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$GEMINI_API_KEY"
+          test -n "$TIC_V11_TRANSPORT_PRIVATE_KEY"
+          umask 077
+          python -m foodvideocreator.v11_voice_transport runner "$REQUEST" "$RUNNER_TEMP/tic-private" \
+            --checkpoint "$RUNNER_TEMP/tic-encrypted/result.enc.json" \
+            --resume "$RUNNER_TEMP/tic-resume/result.enc.json"
+      - name: Upload encrypted result only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-v11-${{ steps.request.outputs.job }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tic-encrypted/result.enc.json
+          if-no-files-found: error
+          retention-days: 7
