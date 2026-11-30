@@ -18,7 +18,7 @@ STYLE=("初見の日本人が理解できる日本語。料理の正体、材料
 def _json(x):return json.dumps(x,ensure_ascii=False)
 def _model(inspect=False):
     primary=os.getenv("FVC_ANALYZE_MODEL","gemini-2.5-flash")
-    review=os.getenv("FVC_INSPECT_MODEL","gemini-2.5-pro")
+    review=os.getenv("FVC_INSPECT_MODEL","gemini-3-flash-preview")
     if inspect and review==primary:raise RuntimeError("INDEPENDENT_MODEL_REQUIRED")
     return GeminiJSON(review if inspect else primary)
 
