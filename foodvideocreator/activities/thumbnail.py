@@ -30,8 +30,11 @@ def run_thumbnail_bg(con, *, project_id:str, artifact_root:str|Path, provider:AI
     mode="B" if enabled() else force_mode or ("A" if abs(ratio-(9/16))<.18 and im.width>=720 else "B")
     if enabled() and image_provider is None: raise RuntimeError("V11_IMAGE_PROVIDER_REQUIRED")
     out=work/"thumbnail_bg.jpg"
-    if mode=="B" and image_provider is not None: meta=image_provider.reconstruct_food_background(src,out,{"no_text":True,"no_logo":True,"same_dish":True,"impact":"dramatic close-up; preserve real subject identity","references":refs})
-    else: mode="A"; meta=make_background_mode_a(src,out)
+    from ..v11_background_handoff import use_background
+    meta=use_background(con,project_id,out) if enabled() else None
+    if meta is None:
+        if mode=="B" and image_provider is not None: meta=image_provider.reconstruct_food_background(src,out,{"no_text":True,"no_logo":True,"same_dish":True,"impact":"dramatic close-up; preserve real subject identity","references":refs})
+        else: mode="A"; meta=make_background_mode_a(src,out)
     opened=Image.open(out); canvas_ok=opened.size==(1080,1920)
     semantic=provider.image_semantic_qa({"kind":"THUMBNAIL_BG","image_path":str(out),"source_path":str(src),"requirements":["text_zero","logo_zero","watermark_zero","ui_zero","no_mosaic","no_black_band","dish_large","same_dish"],"rule_bundle":rule_bundle})
     if enabled():
@@ -39,7 +42,7 @@ def run_thumbnail_bg(con, *, project_id:str, artifact_root:str|Path, provider:AI
         semantic=provider.image_semantic_qa({"kind":"THUMBNAIL_BG_V11","image_path":str(out),"source_path":str(src),"references":refs,"requirements":required,"rule_bundle":rule_bundle})
         ok=canvas_ok and strict_semantic(semantic,required)
     else: ok=canvas_ok and semantic.get("result")=="PASS"
-    art=commit_file_artifact(con,project_id=project_id,artifact_type="THUMBNAIL_BG",source_path=out,artifact_root=artifact_root,slot="THUMBNAIL_BG",created_by_run_id=run_id,metadata={"mode":mode,"source_path":str(src),"source_sha256":sha256_file(src),"output_sha256":sha256_file(out),"canvas":"1080x1920","semantic_qa":semantic})
+    art=commit_file_artifact(con,project_id=project_id,artifact_type="THUMBNAIL_BG",source_path=out,artifact_root=artifact_root,slot="THUMBNAIL_BG",created_by_run_id=run_id,metadata={"mode":mode,"source_path":str(src),"source_sha256":sha256_file(src),"output_sha256":sha256_file(out),"canvas":"1080x1920","semantic_qa":semantic,"generation":meta})
     record_check(con,project_id,"CHECK_THUMBNAIL_BG",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"canvas":opened.size,"mode":mode,"semantic":semantic},result="PASS" if ok else "FAIL")
     return {"artifact":art,"mode":mode,"qa":"PASS" if ok else "FAIL","semantic":semantic}
 
