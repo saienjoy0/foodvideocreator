@@ -67,7 +67,11 @@ class GeminiJSON:
             if self.calls>=self.max_calls:raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
             self.calls+=1
             from .v11_remote_gemini import ask
-            return ask(self.model,prompt,parts,search,self.remote_spool)
+            data=ask(self.model,prompt,parts,search,self.remote_spool)
+            if key:
+                import copy
+                self.pending=(key,copy.deepcopy(data))
+            return data
         remaining=self.retry_wait
         for attempt in range(3):
             if self.calls>=self.max_calls: raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
