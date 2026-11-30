@@ -55,6 +55,7 @@ def main(argv=None):
     q=sub.add_parser("user"); q.add_argument("text"); q.add_argument("--json",default="{}")
     q=sub.add_parser("decide"); q.add_argument("decision",choices=["APPROVE","REQUEST_REVISION"],default="APPROVE",nargs="?")
     q=sub.add_parser("confirm-dish"); q.add_argument("dish_name")
+    q=sub.add_parser("background-handoff"); q.add_argument("path")
     sub.add_parser("status")
     a=p.parse_args(argv)
     con=init_db(a.db)
@@ -91,6 +92,12 @@ def main(argv=None):
             from .v11_flow import drive
             asset["next"]=drive(app,"VIDEO_ANALYSIS")
         print(json.dumps(asset,ensure_ascii=False,indent=2,default=str));return
+    if a.cmd=="background-handoff":
+        if os.getenv("FVC_REQUIRE_PREPROCESS")!="1":raise SystemExit("v11 only")
+        from .v11_background_handoff import register_background
+        from .v11_flow import drive
+        asset=register_background(con,a.project,a.path,Path(a.artifacts)/a.project/"external_backgrounds")
+        print(json.dumps({"asset":asset,"next":drive(app,"THUMBNAIL_BG")},ensure_ascii=False,indent=2,default=str));return
     if a.cmd=="import-asset":
         if a.role=="MAIN_SOURCE" and os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
             raise SystemExit("Use preprocess-import; raw MAIN_SOURCE import is disabled")
