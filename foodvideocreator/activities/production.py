@@ -21,7 +21,7 @@ def create_production_plan(con, *, project_id: str, artifact_root: str|Path, run
     bgm_policy=get_directive(con,project_id,"BGM_POLICY")
     if audio_policy is None: raise RuntimeError("AUDIO_POLICY_REQUIRED")
     if bgm_policy is None: raise RuntimeError("BGM_POLICY_REQUIRED")
-    if audio_policy in {"REPLACE_SPEECH","DUCK_ORIGINAL_SPEECH"}: mode="GENERATED_JA_VOICE"
+    if audio_policy in {"REPLACE_SPEECH","DUCK_ORIGINAL_SPEECH","V11_KEEP_AND_NARRATE","V11_REMOVE_AND_NARRATE"}: mode="GENERATED_JA_VOICE"
     elif audio_policy=="NO_GENERATED_VOICE": mode="NO_GENERATED_VOICE"
     else: mode="EXISTING_JA_VOICE" if get_directive(con,project_id,"EXISTING_JA_VOICE",False) else "NO_GENERATED_VOICE"
     plan={"mode":mode,"audio_policy":audio_policy,"bgm_policy":bgm_policy,"voice_required":mode=="GENERATED_JA_VOICE","alignment_source":"generated_voice" if mode=="GENERATED_JA_VOICE" else "existing_audio" if mode=="EXISTING_JA_VOICE" else "estimated_timing","required_activities":["SUBTITLE","RENDER"]}
@@ -37,6 +37,21 @@ def _split_text(text:str)->list[str]:
 def _bgm_config(con,project_id:str,assets_dir:str|Path="assets")->tuple[str|None,float|None]:
     policy=get_directive(con,project_id,"BGM_POLICY")
     if policy=="NONE": return None,None
+    from ..v11_admission import enabled
+    if enabled():
+        from ..v11_config import config
+        choices={"FIXED":"2","HOW_TO_COOK":"3","WAKUWAKU":"4"}
+        if policy not in choices:
+            raise RuntimeError("V11_INVALID_BGM_CHOICE")
+        name=config()["bgm"]["silent_choices"][choices[policy]]
+        rows=con.execute("SELECT * FROM assets WHERE project_id=? AND role='BGM_ASSET' ORDER BY created_at DESC,rowid DESC",(project_id,)).fetchall()
+        for row in rows:
+            if json.loads(row["metadata_json"] or "{}").get("kind")==policy and Path(row["path"]).is_file():
+                return row["path"],config()["bgm"]["default_voice_amplitude_ratio"]
+        candidate=Path(assets_dir)/name
+        if not candidate.is_file():
+            raise RuntimeError("V11_BGM_ASSET_REQUIRED:"+name)
+        return str(candidate),config()["bgm"]["default_voice_amplitude_ratio"]
     rows=con.execute("SELECT * FROM assets WHERE project_id=? AND role='BGM_ASSET' ORDER BY created_at DESC,rowid DESC",(project_id,)).fetchall()
     selected=None
     for row in rows:
@@ -123,11 +138,14 @@ def run_production(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
     subtitle_art=commit_file_artifact(con,project_id=project_id,artifact_type="SUBTITLE",source_path=ass,artifact_root=artifact_root,slot="SUBTITLE",created_by_run_id=run_id,dependencies=[(script["artifact_id"],script["sha256"]),(timing_art["artifact_id"],timing_art["sha256"])],metadata={"max_lines":2,"color":"#FFB300","anchor_y":subtitle_anchor_ratio(),"safe_x":[.1,.9],"safe_y":[.62,.88]})
     bgm_path,bgm_volume=_bgm_config(con,project_id,assets_dir)
     output=work/"video_candidate.mp4"
-    preserve_original=plan["audio_policy"]!="REPLACE_SPEECH" and info["audio_present"]
-    render_with_ass(source["path"],subtitle_art["path"],output,voice_path=voice_path,bgm_path=bgm_path,bgm_volume=bgm_volume,preserve_original_audio=preserve_original)
+    preserve_original=plan["audio_policy"] not in {"REPLACE_SPEECH","V11_REMOVE_AND_NARRATE"} and info["audio_present"]
+    from ..v11_admission import enabled
+    from ..v11_audio import render_fixed_mix
+    render=(render_fixed_mix if enabled() else render_with_ass)
+    render(source["path"],subtitle_art["path"],output,voice_path=voice_path,bgm_path=bgm_path,bgm_volume=bgm_volume,preserve_original_audio=preserve_original)
     outinfo=ffprobe(output); dec=verify_decode(output)
     output_samples=sample_frames(output,work/"video_candidate_samples",points=[0.0,.25,.5,.75,.9,.95,max(0,1-.2/info["duration"]) if info["duration"] else 1.0,1.0])
-    expected_audio = info["audio_present"] or bool(voice_path) or bool(bgm_path)
+    expected_audio = (preserve_original if enabled() else info["audio_present"]) or bool(voice_path) or bool(bgm_path)
     machine_ok=(dec["result"]=="PASS" and outinfo["width"]==info["width"] and outinfo["height"]==info["height"]
         and abs(outinfo["fps"]-info["fps"])<.02 and abs(outinfo["duration"]-info["duration"])<.15
         and outinfo["frame_count"]==info["frame_count"] and outinfo["video_codec"]=="h264"
