@@ -38,7 +38,9 @@ def main():
             g=_models()
             rows=_source_frames(g,source)
             report["video_analysis"]="PASS" if len(rows)==info["frames"] else "FAIL"
-            report["screen_text_detected"]=any(x.get("text") for r in rows for x in r["overlays"] if x["kind"]=="subtitle")
+            report["screen_text_detected"]=any(x.get("text") and x.get("translation") for r in rows for x in r["overlays"] if x["kind"] in {"subtitle","title","safety"})
+            report["source_overlay_kinds"]=sorted({x["kind"] for r in rows for x in r["overlays"]})
+            report["source_ocr_detected"]=any(r.get("source_ocr") for r in rows)
         except Exception as e:report["video_analysis"]="BLOCKED:"+type(e).__name__+":"+str(e)[:100]
         try:
             a=_audio(_models(),source,info,root)
