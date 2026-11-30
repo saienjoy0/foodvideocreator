@@ -8,6 +8,12 @@ from pathlib import Path
 
 class GeminiJSON:
     def __init__(self, model=None, *, max_calls=None):
+        self.model=model or os.getenv("FVC_ANALYZE_MODEL","gemini-2.5-flash")
+        self.max_calls=int(max_calls or os.getenv("FVC_MAX_API_CALLS","1500"))
+        self.calls=0
+        if not 0<self.max_calls<=10000:raise ValueError("invalid API call budget")
+        self.remote_spool=os.getenv("FVC_GEMINI_REMOTE_SPOOL","").strip()
+        if self.remote_spool:return
         from importlib.metadata import version
         if version("google-genai")!="2.25.0":
             raise RuntimeError("V11_GEMINI_SDK_VERSION_MISMATCH")
@@ -22,6 +28,7 @@ class GeminiJSON:
         self.calls=0
         if not 0<self.max_calls<=10000: raise ValueError("invalid API call budget")
     def part(self,data,mime):
+        if self.remote_spool:return (bytes(data),mime)
         return self.types.Part.from_bytes(data=data,mime_type=mime)
     def image(self,path):
         import io
@@ -30,6 +37,11 @@ class GeminiJSON:
             im.load(); buf=io.BytesIO(); im.convert("RGB").save(buf,format="JPEG",quality=91)
         return self.part(buf.getvalue(),"image/jpeg")
     def ask(self,prompt,parts=(),*,search=False):
+        if self.remote_spool:
+            if self.calls>=self.max_calls:raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
+            self.calls+=1
+            from .v11_remote_gemini import ask
+            return ask(self.model,prompt,parts,search,self.remote_spool)
         for attempt in range(3):
             if self.calls>=self.max_calls: raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
             self.calls+=1
