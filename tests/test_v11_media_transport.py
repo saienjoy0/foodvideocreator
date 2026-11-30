@@ -52,7 +52,8 @@ def test_connector_handoff_contains_ciphertext_only(tmp_path,monkeypatch):
     src=tmp_path/"source.mp4";src.write_bytes(b"synthetic"*100)
     root=tmp_path/"client"
     c.prepare([src],sess,job,456,head,root,authorized=True)
-    manifest=c.connector_handoff(root)
+    with pytest.raises(RuntimeError,match="PUBLIC_CIPHERTEXT_TRANSFER_CONSENT_REQUIRED"):c.connector_handoff(root)
+    manifest=c.connector_handoff(root,allow_public_ciphertext=True)
     assert {x["name"] for x in manifest["files"]}=={"part_0000.b64","header.json"}
     for row in manifest["files"]:
         raw=Path(row["path"]).read_bytes()
