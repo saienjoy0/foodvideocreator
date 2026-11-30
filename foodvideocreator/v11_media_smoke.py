@@ -76,6 +76,7 @@ def main():
             state=json.loads((root/"stage00_result/state.json").read_text())
             report["stage00_full"]=status
             report["stage00_reason"]=state.get("reason")
+            report["transcript_reanalysis_count"]=len(state.get("transcript_reanalysis",[]))
             report["stage00_errors"]=[a.get("errors") for a in state.get("attempts",[])]
             report["stage00_transcript_japanese"]=all(__import__("foodvideocreator.v11_ocr_align",fromlist=["japanese_translation"]).japanese_translation(x.get("translation")) for x in state.get("analysis",{}).get("speech",[]) if x.get("status")=="heard") and bool(state.get("analysis",{}).get("speech"))
             report["stage00_ocr_alignment"]=any(x.get("bbox_source")=="ocr_exact_text" for p in (root/"stage00_result/work").glob("source_*_frames.json") for row in json.loads(p.read_text()) for x in row["overlays"])
