@@ -30,3 +30,15 @@ def test_private_root_refuses_git_checkout(tmp_path):
     (tmp_path/".git").mkdir()
     with pytest.raises(RuntimeError,match="OUTSIDE_GIT"):
         r.private_root(tmp_path/"private")
+
+
+def test_ephemeral_default_requires_no_transport_secret(tmp_path,monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY","synthetic")
+    monkeypatch.delenv("FVC_VOICE_TRANSPORT",raising=False)
+    monkeypatch.delenv("FVC_TRANSPORT_PUBLIC_KEY",raising=False)
+    env=r.runtime_env(tmp_path/"private")
+    assert env["FVC_VOICE_TRANSPORT"]=="ephemeral"
+    assert "FVC_TRANSPORT_PUBLIC_KEY" not in env
+    monkeypatch.setenv("FVC_VOICE_TRANSPORT","static")
+    with pytest.raises(RuntimeError,match="SETUP_FIRST"):
+        r.runtime_env(tmp_path/"private")
