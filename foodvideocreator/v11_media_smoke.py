@@ -56,7 +56,31 @@ def main():
         out=pack({"report.json":p},{"operation":"synthetic_smoke"},OUTPUT_MAX)
         assert open_output(seal_output(out,job,runner_key),job,key)==out
         report["encrypted_output"]="PASS"
+        from .v11_media_worker import execute
+        from .v11_remote_gemini import make_request,request_id
+        try:
+            rpc_root=root/"rpc";rpc_root.mkdir()
+            folder,rid=make_request("gemini-2.5-flash",'Return JSON {"shape":"rectangle"} if the cream shape in the supplied image is a rectangle.',[(image.read_bytes(),"image/png")],False,root/"spool")
+            files={p.name:p for p in folder.iterdir() if p.is_file()}
+            req=pack(files,{"operation":"gemini_json","authorized":True},INPUT_MAX)
+            status,response=execute(rpc_root,req)
+            reply=unpack(response,root/"rpc_response",OUTPUT_MAX)
+            received=json.loads((root/"rpc_response/response.json").read_text())
+            report["remote_gemini_json"]="PASS" if status=="PASS" and received.get("request_id")==rid and received.get("response",{}).get("shape")=="rectangle" else "FAIL"
+        except Exception as e:report["remote_gemini_json"]="BLOCKED:"+type(e).__name__
+        # Actual end-to-end QA remains fail-closed; report its real status.
+        try:
+            stage_root=root/"stage00";stage_root.mkdir()
+            status,bundle=execute(stage_root,raw)
+            unpack(bundle,root/"stage00_result",OUTPUT_MAX)
+            state=json.loads((root/"stage00_result/state.json").read_text())
+            report["stage00_full"]=status
+            report["stage00_reason"]=state.get("reason")
+            report["stage00_errors"]=[a.get("errors") for a in state.get("attempts",[])]
+            report["stage00_transcript_japanese"]=all(__import__("foodvideocreator.v11_ocr_align",fromlist=["japanese_translation"]).japanese_translation(x.get("translation")) for x in state.get("analysis",{}).get("speech",[]) if x.get("status")=="heard") and bool(state.get("analysis",{}).get("speech"))
+            report["stage00_ocr_alignment"]=any(x.get("bbox_source")=="ocr_exact_text" for p in (root/"stage00_result/work").glob("source_*_frames.json") for row in json.loads(p.read_text()) for x in row["overlays"])
+        except Exception as e:report["stage00_full"]="BLOCKED:"+type(e).__name__
         print(json.dumps(report,ensure_ascii=False))
-        return 0 if all(report.get(k)=="PASS" for k in ("video_analysis","speech_recognition","independent_inspection")) and report.get("screen_text_detected") and report.get("intentional_overlay_detected") else 2
+        return 0 if all(report.get(k)=="PASS" for k in ("video_analysis","speech_recognition","independent_inspection","remote_gemini_json","stage00_full")) and report.get("screen_text_detected") and report.get("intentional_overlay_detected") else 2
 
 if __name__=="__main__":raise SystemExit(main())
