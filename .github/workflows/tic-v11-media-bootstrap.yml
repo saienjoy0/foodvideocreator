@@ -1,13 +1,12 @@
 name: TIC v11 media bootstrap
 on:
-  push:
-    branches: [tic-preprocess-qa-20261130]
-    paths: ['v11_media_bootstrap/*.json']
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
   media:
+    if: ${{ false }} # Retired: never derive a transport wrapping key from the Gemini credential.
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
