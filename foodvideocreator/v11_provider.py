@@ -139,6 +139,7 @@ class GeminiAIProvider(AIProvider):
 class GeminiImageProvider(ImageProvider):
     def reconstruct_food_background(self,source_path,output_path,payload):
         g=_model()
+        if g.remote_spool:raise RuntimeError("V11_IMAGE_GENERATION_REMOTE_HANDOFF_REQUIRED")
         preferred=os.getenv("FVC_IMAGE_MODEL","gemini-3.1-flash-image-preview")
         models=list(dict.fromkeys([preferred,"gemini-3.1-flash-image-preview","gemini-2.5-flash-image","gemini-3-pro-image-preview"]))
         prompt=("実際の主役の同一性を保つ、縦9:16の迫力あるShorts背景。大胆に接写・断面・層・動き・色を再構成。"
