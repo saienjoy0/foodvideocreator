@@ -1,0 +1,79 @@
+{
+  "version": "11-draft-20261130",
+  "master": {
+    "width": 1080,
+    "height": 1920,
+    "max_seconds": 175,
+    "finished_product_reorder_min_seconds": 120,
+    "move_tail_seconds": 15
+  },
+  "voice": {
+    "provider": "gemini",
+    "sdk_version": "2.25.0",
+    "force_speedup": false,
+    "rms_ratio_voice_to_original": 2,
+    "original_gain": "constant",
+    "ducking": false,
+    "model_fallback": "automatic_bounded",
+    "retain_valid_wav": true
+  },
+  "bgm": {
+    "audible_original_default": "none",
+    "silent_choices": {
+      "2": "fixed_bgm.MP3",
+      "3": "How_to_Cook.mp3",
+      "4": "わくわくクッキングタイム的なBGM.mp3"
+    },
+    "default_voice_amplitude_ratio": 0.5
+  },
+  "subtitle": {
+    "anchor_x_ratio": 0.5,
+    "anchor_y_ratio": 0.82128125,
+    "offset_reference_height_px": 1280,
+    "offset_up_px": 15,
+    "safe_x": [
+      0.1,
+      0.9
+    ],
+    "safe_y": [
+      0.62,
+      0.88
+    ],
+    "max_lines": 2,
+    "color": "#FFB300",
+    "speech_lead_seconds": [
+      0.1,
+      0.2
+    ],
+    "density": "adaptive_measured"
+  },
+  "thumbnail": {
+    "width": 1080,
+    "height": 1920,
+    "background_mode": "ai_reconstruct_default",
+    "colors": [
+      "#FFFFFF",
+      "#FF0800",
+      "#FFE500"
+    ],
+    "lines": 3,
+    "rotation_degrees": 0,
+    "target_center_y_ratio": 0.42,
+    "center_tolerance_ratio": 0.05,
+    "target_width_ratio": [
+      0.85,
+      0.95
+    ],
+    "preview_size": [
+      270,
+      480
+    ],
+    "font": "PENDING_REFERENCE_MATCH_VALIDATION"
+  },
+  "final": {
+    "thumbnail_position": "start",
+    "thumbnail_seconds": 0.1,
+    "max_seconds": 180,
+    "standard_outputs": 1
+  }
+}
