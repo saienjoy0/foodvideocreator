@@ -35,3 +35,19 @@ The preprocessing command auto-starts v11 editorial stages after PASS. Use the s
 - Check actual natural TTS speech, voice selection, failed-line-only retry, RMS, subtitles, 270x480 reference match, 0.1s prefix and complete output decoding. If actual speech does not fit, require revised script approval; no acceleration or silent modification.
 - Verify private runtime/attachment bridge and end-to-end production on an actual job before declaring readiness. No real user material/API responses were used in the synthetic CI tests.
 - Use separate independent analysis/review models and inspect actual frame evidence. Full-frame calls can be slow/costly; bounded time and retry limits may block. Do not lower QA just to pass.
+
+
+## 2026-11-30 — operational progress and latest limits
+- Actual synthetic Gemini TTS, encrypted audio roundtrip and independent analysis/inspection calls passed in Actions run 46374887906. The old inspection defaults gemini-2.5-pro and gemini-2.5-flash-lite returned HTTP 404 on the repository's available API; gemini-3-flash-preview succeeded and is now the separate default inspection model. Actual user-footage quality is not implied.
+- Subject-aware framing now uses per-frame subject bounding boxes to choose a conservative 75–80% fixed crop if every subject plus margin fits. If any box is missing/uncertain or the subject spans the image, preserve full width. This is not a dynamic camera tracker and real model box accuracy remains unverified.
+- Temporal repair now attempts motion alignment to neighboring frames and requires agreement from two unmasked donors for large regions, with bounded local repair of small remaining areas. More than 40% masking, unavailable donors, or large safety-warning masks block rather than fabricate. Persistent wide overlays may still require a dedicated video-inpainting model; VFR remains blocked.
+- Private runtime wrapper `foodvideocreator.v11_runtime` manages one-time key setup and immutable source submission:
+```sh
+# In the v11 branch checkout, on an authenticated private runtime.
+# Provide GEMINI_API_KEY securely via the environment; never paste into ChatGPT or commit it.
+python -m foodvideocreator.v11_runtime setup
+python -m foodvideocreator.v11_runtime --assets /private/tic/resources submit job001 /private/tic/video.mp4 --authorized
+python -m foodvideocreator.v11_runtime --assets /private/tic/resources user job001 OK
+```
+  Setup creates a keypair if absent, sends only the private PEM to the GitHub secret endpoint through authenticated gh, and never prints it. Submit copies authorized media outside the checkout, binds SHA-256 and starts preprocessing/auto-flow. This CLI is a callable attachment handoff, not an installed ChatGPT attachment event handler. The current connector cannot provision secrets or run an authenticated persistent private runtime; the exact remaining deployment dependency is an authenticated execution environment and its upload handoff. Do not mark as completed until these exist.
+- 101 CI tests and two subtests passed in run 46375109514. Extended live tests and latest CI must be checked separately. No main merge.
