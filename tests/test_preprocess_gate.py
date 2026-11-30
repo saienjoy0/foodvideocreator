@@ -62,3 +62,25 @@ def test_real_ffmpeg_machine_gate(tmp_path):
     info,errors=g.mechanical(f,False)
     assert info["frames"]==2 and errors==[]
     assert "audio" in g.mechanical(f,True)[1]
+
+
+def test_transcript_failure_reanalyzes_before_next_render(tmp_path,monkeypatch):
+    src=tmp_path/"source.mp4";src.write_bytes(b"source")
+    calls=[]
+    def fake_call(cmd,payload,timeout):
+        if cmd=="analyze":
+            revision=1 if "previous_analysis" in payload else 0
+            if revision:assert payload["repair_reason"]=="transcript_complete"
+            calls.append(("analyze",revision))
+            return {"source_sha256":[g.sha(src)],"audio_expected":False,"screen_text":[],"speech":[{"revision":revision}],"transcript_status":"PASS","timeline":[{}]}
+        if cmd=="render":
+            calls.append(("render",payload["analysis"]["speech"][0]["revision"]))
+            Path(payload["output"]).write_bytes(str(payload["attempt"]).encode());return {}
+        result=report(payload["sha256"],1)
+        if not payload["analysis"]["speech"][0]["revision"]:result["checks"]["transcript_complete"]="FAIL"
+        return result
+    monkeypatch.setattr(g,"call",fake_call)
+    monkeypatch.setattr(g,"mechanical",lambda p,a:({"frames":1},[]))
+    state=g.run_job([src],tmp_path/"job","analyze","render","inspect",attempts=2)
+    assert state["status"]=="PASS" and calls==[("analyze",0),("render",0),("analyze",1),("render",1)]
+    assert len(state["transcript_reanalysis"])==1
