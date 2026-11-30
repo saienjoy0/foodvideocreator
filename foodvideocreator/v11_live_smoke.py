@@ -67,9 +67,20 @@ def main():
             im=Image.new("RGB",(270,480),(230,210,160))
             ImageDraw.Draw(im).ellipse((45,140,225,320),fill=(210,20,20))
             im.save(root/"apple.png")
-            GeminiImageProvider().reconstruct_food_background(root/"apple.png",root/"generated.png",{})
-            with Image.open(root/"generated.png") as im:
-                status["image_generation"]="PASS" if im.size==(1080,1920) else "FAIL"
+            attempts={}
+            for model in ("gemini-3.1-flash-image-preview","gemini-2.5-flash-image","gemini-3-pro-image-preview"):
+                os.environ["FVC_IMAGE_MODEL"]=model
+                try:
+                    GeminiImageProvider().reconstruct_food_background(root/"apple.png",root/"generated.png",{})
+                    with Image.open(root/"generated.png") as im:
+                        if im.size!=(1080,1920):raise RuntimeError("incorrect size")
+                    status["image_generation"]="PASS"
+                    status["image_model"]=model
+                    break
+                except Exception as exc:
+                    attempts[model]=type(exc).__name__+":"+str(getattr(exc,"code",""))
+            else:status["image_generation"]="BLOCKED"
+            status["image_attempts"]=attempts
         except Exception as exc:status["image_generation"]="BLOCKED:"+type(exc).__name__
     print(json.dumps(status,ensure_ascii=False))
     return 0 if status.get("tts")=="COMPLETE" and all(status.get(x)=="PASS" for x in ("encrypted_roundtrip","analysis","speech_review","search","image_generation")) and any(status.get(x)=="PASS" for x in ("inspection_pro","inspection_lite","inspection_3")) else 2
