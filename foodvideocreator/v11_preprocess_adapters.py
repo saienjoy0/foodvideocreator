@@ -281,7 +281,7 @@ def inspect(payload):
                 "If uncertain use UNKNOWN. Return {checks:{content_preserved:'PASS'|'FAIL'|'UNKNOWN',"
                 "timeline:'PASS'|'FAIL'|'UNKNOWN',audio_sync:'PASS'|'FAIL'|'UNKNOWN',"
                 "transcript_complete:'PASS'|'FAIL'|'UNKNOWN'},findings:[]}. "
-                "Analysis evidence: "+json.dumps({k:v for k,v in analysis.items() if k!="frame_plans"},ensure_ascii=False))
+                "Analysis evidence: "+json.dumps({k:v for k,v in analysis.items() if k not in {"frame_plans","api_calls","cache_hits"}},ensure_ascii=False))
         global_report=client.ask(prompt,parts,checkpoint=True)
         if global_report.get("findings")==[] and all((global_report.get("checks") or {}).get(k)=="PASS" for k in GLOBAL_CHECKS):client.remember()
     checks={k:"PASS" for k in CHECKS}
