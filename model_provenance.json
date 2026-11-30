@@ -6,5 +6,6 @@
   "a07": "gemini-3.8-flash-tts",
   "a08": "gemini-3.8-flash-tts",
   "a05": "gemini-3.8-flash-lite-tts",
-  "a06": "gemini-3.1-flash-tts-preview"
+  "a06": "gemini-3.1-flash-tts-preview",
+  "a09": "gemini-3.1-flash-tts-preview"
 }
