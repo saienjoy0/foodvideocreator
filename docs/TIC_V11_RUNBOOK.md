@@ -51,3 +51,16 @@ python -m foodvideocreator.v11_runtime --assets /private/tic/resources user job0
 ```
   Setup creates a keypair if absent, sends only the private PEM to the GitHub secret endpoint through authenticated gh, and never prints it. Submit copies authorized media outside the checkout, binds SHA-256 and starts preprocessing/auto-flow. This CLI is a callable attachment handoff, not an installed ChatGPT attachment event handler. The current connector cannot provision secrets or run an authenticated persistent private runtime; the exact remaining deployment dependency is an authenticated execution environment and its upload handoff. Do not mark as completed until these exist.
 - 101 CI tests and two subtests passed in run 46375109514. Extended live tests and latest CI must be checked separately. No main merge.
+
+
+## 2026-11-30 — quota fallback and desktop intake
+- Extended actual smoke test 46375208836 passed speech QA and grounded search. Actual Gemini image generation failed; model probe 46375421023 returned HTTP 429 for all three image candidates. This is an external availability/quota constraint, not solved by repeated calls or fake images.
+- When THUMBNAIL_BG is blocked, the job accepts a separately AI-generated background via `v11_runtime --assets ... background JOB IMAGE`. It is copied, hashed, bound to the exact master, resized only to the required 9:16 canvas, and subjected to the same independent visual QA. It is not a user approval and cannot bypass the completed thumbnail gate. ChatGPT image generation may supply this alternate background. This is a manual handoff, not an automatic invocation of ChatGPT's image tool from GitHub.
+- Local desktop alternative: `scripts/tic_v11_mac_setup.sh` installs required tools after explicit invocation, uses existing GitHub login or prompts for it, provisions the transport secret, requests a Gemini API key locally without echo or saving it, and starts `v11_desktop`. The local GUI selects source video(s), preserves a private workspace, exposes explicit approval of displayed script/thumbnail hashes, BGM choice, interrupted job resume and alternate AI background intake. Final file path is shown only after publishing is complete. The new GUI has not been exercised on the user's Mac.
+- To use the local alternative, clone this branch separately, extract the confirmed v11 resource bundle outside the checkout, and run:
+```sh
+git clone --branch tic-preprocess-qa-20261130 --single-branch https://github.com/saienjoy0/foodvideocreator.git tic-v11
+cd tic-v11
+bash scripts/tic_v11_mac_setup.sh "/path/to/resources"
+```
+  The Mac requires Homebrew, disk space, repository administrator or suitable secret-setting access, and an active Gemini API key. The setup script uses the official Noto CJK font source and verifies the exact required font face. No secret is sent in chat. The current ChatGPT container has no gh executable, GitHub authentication token or Gemini API key, so the local setup cannot be performed here. The actual ChatGPT Project attachment event bridge still does not exist; the local desktop is an explicitly separate alternative. Do not claim full in-Project deployment.
