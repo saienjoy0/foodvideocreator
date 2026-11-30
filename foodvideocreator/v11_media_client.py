@@ -79,7 +79,20 @@ def restore(result,root):
     root=Path(root).resolve();record=json.loads((root/"client.json").read_text())
     data=open_output(Path(result).read_bytes(),record["job"],(root/"request.key").read_bytes())
     target=root/"result"
-    m=unpack(data,target,OUTPUT_MAX);meta=m["metadata"]
+    # Revalidate the authenticated archive on every resume. Never trust a
+    # previously extracted state file without the encrypted original.
+    import tempfile
+    import shutil
+    staging=Path(tempfile.mkdtemp(prefix=".restore-",dir=root))
+    fresh=staging/"result"
+    try:
+        m=unpack(data,fresh,OUTPUT_MAX)
+        if target.exists():
+            for n,entry in m["files"].items():
+                if sha(target/n)!=entry["sha256"]:raise RuntimeError("MEDIA_RESTORED_FILE_CHANGED")
+        else:fresh.replace(target)
+    finally:shutil.rmtree(staging)
+    meta=m["metadata"]
     if meta.get("operation")!=record["operation"]:raise RuntimeError("MEDIA_RESULT_OPERATION_MISMATCH")
     expected={n:{k:p[k] for k in ("sha256","size")} for n,p in record["sources"].items()}
     if meta.get("input_files")!=expected:raise RuntimeError("MEDIA_RESULT_INPUT_MISMATCH")
