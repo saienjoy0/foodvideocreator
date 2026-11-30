@@ -97,6 +97,32 @@ def execute(root,raw):
         from .preprocess_gate import DETECTORS
         n=probe(incoming/"final.mp4")["frames"]
         status="PASS" if result["findings"]==[] and all(result["checks"].get(k)=="PASS" for k in FINAL_CHECKS) and all(sorted(result["coverage"].get(k,[]))==list(range(n)) for k in DETECTORS) else "BLOCKED"
+    elif operation=="gemini_json":
+        from .v11_remote_gemini import MODELS,MIMES,request_id
+        spec=json.loads((incoming/"request.json").read_text())
+        if spec.get("version")!=1 or spec.get("model") not in MODELS or type(spec.get("search")) is not bool or not isinstance(spec.get("prompt"),str) or not isinstance(spec.get("parts"),list) or len(spec["parts"])>80 or len(spec["prompt"].encode())>1024*1024:
+            raise RuntimeError("REMOTE_GEMINI_REQUEST_INVALID")
+        # The runner always calls the real pinned SDK, never a local spool.
+        os.environ.pop("FVC_GEMINI_REMOTE_SPOOL",None)
+        from .v11_gemini import GeminiJSON
+        client=GeminiJSON(spec["model"],max_calls=3);parts=[];names={"request.json"}
+        for part in spec["parts"]:
+            if set(part)=={"text"} and isinstance(part["text"],str):
+                parts.append(part["text"]);continue
+            if set(part)!={"file","mime","sha256"} or part["mime"] not in MIMES or not re.fullmatch(r"part_[0-9]{3}\.(jpg|png|wav|mp4)",part["file"]) or part["file"] in names:
+                raise RuntimeError("REMOTE_GEMINI_PART_INVALID")
+            n=part["file"];names.add(n)
+            if not n.endswith(MIMES[part["mime"]]) or sha(incoming/n)!=part["sha256"]:raise RuntimeError("REMOTE_GEMINI_PART_HASH_MISMATCH")
+            parts.append(client.part((incoming/n).read_bytes(),part["mime"]))
+        if names!=set(m["files"]):raise RuntimeError("REMOTE_GEMINI_FILE_MANIFEST_MISMATCH")
+        rid=request_id(spec)
+        try:
+            response=client.ask(spec["prompt"],parts,search=spec["search"])
+            result={"request_id":rid,"response":response};status="PASS"
+        except RuntimeError as exc:
+            code=str(exc)
+            result={"request_id":rid,"error":code if re.fullmatch(r"[A-Z][A-Z0-9_]*(?::[A-Za-z0-9_]+)*",code) else "GEMINI_REQUEST_BLOCKED"};status="BLOCKED"
+        report=root/"response.json";report.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8");files["response.json"]=report
     else:raise RuntimeError("MEDIA_OPERATION_NOT_ALLOWED")
     result=pack(files,{"operation":operation,"status":status,"input_files":m["files"]},OUTPUT_MAX)
     return status,result
