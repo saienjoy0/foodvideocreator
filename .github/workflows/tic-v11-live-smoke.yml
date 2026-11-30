@@ -2,7 +2,7 @@ name: TIC v11 live API smoke
 on:
   push:
     branches: [tic-preprocess-qa-20261130]
-    paths: ['.github/workflows/tic-v11-live-smoke.yml']
+    paths: ['.github/workflows/tic-v11-live-smoke.yml', 'foodvideocreator/v11_live_smoke.py']
   workflow_dispatch:
 permissions:
   contents: read
