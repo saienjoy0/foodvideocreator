@@ -287,7 +287,12 @@ def inspect(payload):
     checks={k:"PASS" for k in CHECKS}
     for k in GLOBAL_CHECKS: checks[k]=(global_report.get("checks") or {}).get(k,"UNKNOWN")
     for f in findings:
-        for k in f.get("checks",FRAME_CHECKS):checks[k]="FAIL"
+        # Keep every unresolved finding fatal, but do not falsely blame every
+        # detector for one localized finding. Unknown categories remain blocked.
+        keys=f.get("checks") or ([f.get("kind")] if f.get("kind") in FRAME_CHECKS else [])
+        if f.get("kind")=="logo_template_hit":keys=["platform_logo"]
+        for k in keys:
+            if k in FRAME_CHECKS:checks[k]="FAIL"
     if not isinstance(global_report.get("findings"),list): raise RuntimeError("GLOBAL_INSPECTION_INCOMPLETE")
     findings+=global_report["findings"]
     report={"sha256":sha(path),"coverage":cov,"checks":checks,"findings":findings,
