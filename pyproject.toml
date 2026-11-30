@@ -15,7 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 gemini = [
-  "google-genai>=2.25.0",
+  "google-genai==2.25.0",
 ]
 
 [project.scripts]
@@ -28,3 +28,6 @@ include = ["foodvideocreator*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+foodvideocreator = ["v11_config.json"]
