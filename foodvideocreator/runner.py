@@ -157,6 +157,18 @@ class PipelineApp:
         gate=self._open_step_gate("VIDEO_ANALYSIS"); return {"artifact":art,"gate":gate}
 
     def _resolve_audio_policy_if_possible(self) -> str | None:
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_audio import source_audio_policy
+            src=latest_asset(self.con,self.project_id,"MAIN_SOURCE")
+            if not src: return None
+            p=source_audio_policy(src["path"])
+            policy="V11_KEEP_AND_NARRATE" if p["audible"] else "V11_REMOVE_AND_NARRATE"
+            if get_directive(self.con,self.project_id,"AUDIO_POLICY")!=policy:
+                set_directive(self.con,self.project_id,"AUDIO_POLICY",policy)
+            if p["audible"] and get_directive(self.con,self.project_id,"BGM_POLICY")!="NONE":
+                set_directive(self.con,self.project_id,"BGM_POLICY","NONE")
+            return policy
         existing=get_directive(self.con,self.project_id,"AUDIO_POLICY")
         if existing is not None: return existing
         analysis=get_approved(self.con,self.project_id,"ANALYSIS") or get_candidate(self.con,self.project_id,"ANALYSIS")
@@ -179,12 +191,23 @@ class PipelineApp:
         if next_step=="ROUTE_SELECTION": return {"status":"WAITING_ROUTE","prompt":"A / B を指定してください。"}
         if next_step=="SELECTION_CONFIRM" and get_directive(self.con,self.project_id,"RANK_SELECTION") is None: return {"status":"WAITING_RANK_SELECTION","prompt":"何位を使いますか？"}
         if next_step=="PRODUCTION":
+            from .v11_admission import enabled
+            if enabled():
+                policy=self._resolve_audio_policy_if_possible()
+                if policy is None: return {"status":"MAIN_SOURCE_REQUIRED"}
+                if policy=="V11_REMOVE_AND_NARRATE" and get_directive(self.con,self.project_id,"BGM_POLICY") not in {"FIXED","HOW_TO_COOK","WAKUWAKU"}:
+                    return {"status":"WAITING_BGM","prompt":"BGMは ②fixed_bgm ③How_to_Cook ④わくわくクッキングタイム的なBGM のどれにしますか？"}
             if get_directive(self.con,self.project_id,"BGM_POLICY") is None: return {"status":"WAITING_BGM","prompt":"BGMは ①なし ②fixed_bgm ③ASMR のどれにしますか？"}
             if self._resolve_audio_policy_if_possible() is None and get_directive(self.con,self.project_id,"AUDIO_POLICY") is None: return {"status":"WAITING_AUDIO_POLICY","prompt":"元音声の扱いを指定してください。"}
         return self.execute(next_step,**kwargs)
 
     def handle_user_command(self, text:str, **kwargs:Any) -> dict[str,Any]:
         cmd=parse_command(text); intent=cmd["intent"]
+        from .v11_admission import enabled
+        if enabled():
+            choices={"2":"FIXED","②":"FIXED","fixed_bgm":"FIXED","3":"HOW_TO_COOK","③":"HOW_TO_COOK","How_to_Cook":"HOW_TO_COOK","4":"WAKUWAKU","④":"WAKUWAKU","わくわくクッキングタイム的なBGM":"WAKUWAKU"}
+            if text.strip() in choices and get_approved(self.con,self.project_id,"SCRIPT_FINAL") and self._resolve_audio_policy_if_possible()=="V11_REMOVE_AND_NARRATE":
+                cmd={"intent":"BGM","value":choices[text.strip()]}; intent="BGM"
         if intent=="APPROVE":
             row=self.con.execute("SELECT * FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
             if not row: raise RuntimeError("NO_OPEN_GATE")
@@ -198,6 +221,12 @@ class PipelineApp:
         if intent=="ROUTE":
             self.execute("ROUTE_SELECTION",route=cmd["route"]); return {"command":cmd,"next":self.execute("CTA",cta_none=bool(cmd.get("cta_none")),**kwargs)}
         if intent=="BGM":
+            if enabled():
+                policy=self._resolve_audio_policy_if_possible()
+                if policy=="V11_KEEP_AND_NARRATE" and cmd["value"]!="NONE":
+                    return {"command":cmd,"status":"BGM_FORBIDDEN_AUDIBLE_SOURCE"}
+                if policy=="V11_REMOVE_AND_NARRATE" and cmd["value"] not in {"FIXED","HOW_TO_COOK","WAKUWAKU"}:
+                    return {"command":cmd,"status":"WAITING_BGM","prompt":"②fixed_bgm ③How_to_Cook ④わくわくクッキングタイム的なBGM"}
             set_directive(self.con,self.project_id,"BGM_POLICY",cmd["value"])
             if self._resolve_audio_policy_if_possible() is None and get_directive(self.con,self.project_id,"AUDIO_POLICY") is None: return {"command":cmd,"status":"WAITING_AUDIO_POLICY"}
             return {"command":cmd,"next":self.execute("PRODUCTION",**kwargs)}
