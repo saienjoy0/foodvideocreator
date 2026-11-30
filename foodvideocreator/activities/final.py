@@ -52,7 +52,13 @@ def run_final(con, *, project_id:str, artifact_root:str|Path, run_id:str|None=No
         main=latest_asset(con,project_id,"MAIN_SOURCE")
         if not main: raise RuntimeError("PREPROCESS_MASTER_REQUIRED")
         state=require_master(main["path"],main["metadata"])
-        require_final(out,state,approved_video_sha=video["sha256"],approved_thumbnail_sha=thumb["sha256"])
+        script=get_approved(con,project_id,"SCRIPT_FINAL")
+        alignment=get_candidate(con,project_id,"ALIGNMENT")
+        if not script or not alignment: raise RuntimeError("V11_FINAL_TEXT_EVIDENCE_REQUIRED")
+        final_report=require_final(out,state,approved_video_sha=video["sha256"],approved_thumbnail_sha=thumb["sha256"],
+                      approved_video_path=video["path"],approved_thumbnail_path=thumb["path"],
+                      approved_text={"script":json.loads(Path(script["path"]).read_text()),"alignment":json.loads(Path(alignment["path"]).read_text()),"thumbnail":evidence["manifest"]})
+        (work/"final_independent_inspection.json").write_text(json.dumps(final_report,ensure_ascii=False),encoding="utf-8")
     art=commit_file_artifact(
         con,project_id=project_id,artifact_type="FINAL_VIDEO",source_path=out,artifact_root=artifact_root,slot="FINAL_VIDEO",created_by_run_id=run_id,
         dependencies=[(video["artifact_id"],video["sha256"]),(thumb["artifact_id"],thumb["sha256"])],
