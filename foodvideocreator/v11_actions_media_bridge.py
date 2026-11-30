@@ -85,7 +85,9 @@ def run(root,*,sources=None,final_files=None,gemini_request=None,resume_from=Non
             p=root/"download_result";p.mkdir(exist_ok=True)
             result=p/"result.enc"
             if not result.is_file():gh(["run","download",str(rid),"--repo",REPO,"--name",name,"--dir",str(p)],timeout=240)
-            return {**restore(result,root),"run_id":rid,"conclusion":r["conclusion"]}
+            restored=restore(result,root)
+            if restored["status"]=="PASS" and r["conclusion"]!="success":raise RuntimeError("MEDIA_WORKFLOW_CONCLUSION_MISMATCH")
+            return {**restored,"run_id":rid,"conclusion":r["conclusion"]}
         if not state["published"]:
             name="tic-media-public-"+job
             if not artifact(rid,name):time.sleep(5);continue
