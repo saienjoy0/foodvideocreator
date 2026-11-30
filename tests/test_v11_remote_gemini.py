@@ -37,3 +37,19 @@ def test_sdk_free_remote_spool_and_authenticated_replay(tmp_path,monkeypatch):
     assert g.ask(prompt,[part])=={"color":"red"}
     (local/"result/response.json").write_text("{}")
     with pytest.raises(RuntimeError,match="RESTORED_FILE_CHANGED"):g.ask(prompt,[part])
+
+
+def test_remote_final_pending_has_no_local_api_requirement(tmp_path,monkeypatch):
+    from foodvideocreator import v11_admission as admission
+    monkeypatch.setenv("FVC_REQUIRE_PREPROCESS","1")
+    monkeypatch.setenv("FVC_GEMINI_REMOTE_SPOOL",str(tmp_path/"spool"))
+    monkeypatch.delenv("FVC_FINAL_INSPECT",raising=False)
+    monkeypatch.delenv("FVC_GEMINI_REMOTE_GH",raising=False)
+    p=tmp_path/"final.mp4";p.write_bytes(b"synthetic")
+    b=tmp_path/"body.mp4";b.write_bytes(b"body")
+    tpath=tmp_path/"thumbnail.jpg";tpath.write_bytes(b"thumbnail")
+    monkeypatch.setattr(admission,"probe",lambda x:{"frames":3,"duration":1.0})
+    with pytest.raises(RuntimeError,match="V11_REMOTE_FINAL_QA_PENDING:"):
+        admission.require_final(p,{"master_sha256":"m","analysis":{}},approved_video_sha="v",approved_thumbnail_sha="t",approved_video_path=b,approved_thumbnail_path=tpath,approved_text={})
+    paths=list((tmp_path/"spool").glob("final_*/payload.json"))
+    assert len(paths)==1 and json.loads(paths[0].read_text())["sha256"]==admission.sha(p)
