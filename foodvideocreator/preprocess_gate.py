@@ -34,7 +34,7 @@ class AdapterBlocked(ValueError):
     pass
 
 
-DEFERRED_CODES={"GEMINI_RATE_LIMIT_DEFERRED","GEMINI_SERVICE_DEFERRED"}
+DEFERRED_CODES={"GEMINI_RATE_LIMIT_DEFERRED","GEMINI_SERVICE_DEFERRED","GEMINI_CALL_BUDGET_EXHAUSTED"}
 
 
 def call(command, payload, timeout):
@@ -197,7 +197,7 @@ def run_job(sources, job_dir, analyze_cmd, render_cmd, inspect_cmd, *, attempts=
                 entry["errors"] = errors
                 if not errors:
                     entry["status"] = "PASS"
-                    return save("PASS", master=str(candidate), master_sha256=digest, reason=None)
+                    return save("PASS", master=str(candidate), master_sha256=digest, reason=None,resume_available=False)
             except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
                 entry["errors"] = [str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__]
                 if isinstance(exc,AdapterBlocked) and str(exc) in DEFERRED_CODES:
