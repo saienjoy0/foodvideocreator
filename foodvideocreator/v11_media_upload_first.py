@@ -49,6 +49,7 @@ def prepare(files,meta,job,root):
     # No header is published until all private files exist. If interrupted
     # before that point, create a fresh key/nonce and overwrite incomplete files.
     raw=pack(files,meta,INPUT_MAX)
+    if any(digest(Path(p).read_bytes())!=record["sources"][n]["sha256"] for n,p in files.items()):raise RuntimeError("V3_SOURCE_CHANGED")
     *_,AES=crypto()
     key=AES.generate_key(bit_length=256);nonce=secrets.token_bytes(12)
     ct=AES(key).encrypt(nonce,raw,aad(job,"media-v3-input"))
@@ -136,6 +137,22 @@ def open_payload(header,chunks,envelope,session,private,job,run_id,head_sha,atte
     key=ser.load_pem_private_key(private,password=None).decrypt(unb64(envelope["key"]),pad.OAEP(mgf=pad.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=aad(job,"media-v3-key")+canonical(ident)))
     return AES(key).decrypt(unb64(header["nonce"]),ct,aad(job,"media-v3-input")),key
 
+def restore_smoke(result,root):
+    from .v11_media_transport import open_output,unpack,OUTPUT_MAX
+    import tempfile
+    root=Path(root);record=json.loads((root/"client.json").read_text())
+    if record["operation"]!="transport_smoke":raise RuntimeError("V3_SMOKE_OPERATION")
+    src=record["sources"]["fixture.bin"]
+    if digest(Path(src["path"]).read_bytes())!=src["sha256"]:raise RuntimeError("V3_SOURCE_CHANGED")
+    raw=open_output(Path(result).read_bytes(),record["job"],(root/"request.key").read_bytes())
+    with tempfile.TemporaryDirectory(dir=root) as t:
+        folder=Path(t)/"result";m=unpack(raw,folder,OUTPUT_MAX)
+        expect={"operation":"transport_smoke","status":"TRANSPORT_PASS","input_files":{"fixture.bin":{"sha256":src["sha256"],"size":src["size"]}}}
+        if m["metadata"]!=expect or set(m["files"])!={"transport.json"}:raise RuntimeError("V3_RESULT_IDENTITY")
+        report=json.loads((folder/"transport.json").read_text())
+        if report!={"status":"TRANSPORT_PASS","sha256":src["sha256"],"size":src["size"]}:raise RuntimeError("V3_SMOKE_RESULT")
+        return report
+
 def main():
     import argparse
     p=argparse.ArgumentParser();p.add_argument("mode",choices=["prepare","handoff","record","ready","wrap","restore"])
@@ -173,6 +190,6 @@ def main():
         result={"job":result["job"],"run_id":rid,"attempt":int(attempt)}
     else:
         from .v11_media_client import restore
-        result=restore(a.args[0],root)
+        result=restore_smoke(a.args[0],root) if json.loads((root/"client.json").read_text())["operation"]=="transport_smoke" else restore(a.args[0],root)
     print(json.dumps(result,ensure_ascii=False))
 if __name__=="__main__":main()
