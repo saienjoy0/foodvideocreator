@@ -43,6 +43,7 @@ def main(argv=None):
     sub.add_parser("init")
     q=sub.add_parser("validate"); q.add_argument("--step")
     q=sub.add_parser("import-asset"); q.add_argument("role"); q.add_argument("path"); q.add_argument("--kind")
+    q=sub.add_parser("preprocess-import"); q.add_argument("--job-dir",required=True); q.add_argument("--attempts",type=int,default=8); q.add_argument("--timeout",type=int,default=1800); q.add_argument("sources",nargs="+")
     q=sub.add_parser("directive"); q.add_argument("type"); q.add_argument("value")
     q=sub.add_parser("run"); q.add_argument("step"); q.add_argument("--json",default="{}")
     q=sub.add_parser("user"); q.add_argument("text"); q.add_argument("--json",default="{}")
@@ -63,7 +64,20 @@ def main(argv=None):
         return
     ai,voice,image=providers_for(a)
     app=PipelineApp(con=con,project_id=a.project,artifact_root=a.artifacts,contract_path=a.contract,ai_provider=ai,voice_provider=voice,image_provider=image,rules_dir=a.rules,assets_dir=a.assets_dir)
+    if a.cmd=="preprocess-import":
+        from .preprocess_gate import run_job, sha
+        result=run_job(a.sources,a.job_dir,os.getenv("FVC_PREPROCESS_ANALYZE"),
+                       os.getenv("FVC_PREPROCESS_RENDER"),os.getenv("FVC_PREPROCESS_INSPECT"),
+                       attempts=a.attempts,timeout=a.timeout)
+        if result["status"]!="PASS" or sha(result["master"])!=result["master_sha256"]:
+            print(json.dumps(result,ensure_ascii=False));raise SystemExit(2)
+        asset=app.import_user_asset("MAIN_SOURCE",result["master"],
+                    {"preprocess_state":str(Path(a.job_dir).resolve()/"state.json"),
+                     "preprocess_sha256":result["master_sha256"],"preprocess_status":"PASS"})
+        print(json.dumps(asset,ensure_ascii=False,indent=2));return
     if a.cmd=="import-asset":
+        if a.role=="MAIN_SOURCE" and os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
+            raise SystemExit("Use preprocess-import; raw MAIN_SOURCE import is disabled")
         print(json.dumps(app.import_user_asset(a.role,a.path,{"kind":a.kind} if a.kind else {}),ensure_ascii=False,indent=2));return
     if a.cmd=="directive":
         try:v=json.loads(a.value)
