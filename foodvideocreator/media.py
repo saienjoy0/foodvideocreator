@@ -167,3 +167,101 @@ def compare_video_body(source_video: str | Path, final_video: str | Path, work_d
         samples.append({"time":t,"mean_abs_diff":mad,"result":"PASS" if mad<=threshold else "FAIL"})
     ok=all(s["result"]=="PASS" for s in samples)
     return {"result":"PASS" if ok else "FAIL","threshold":threshold,"body_end":body_end,"samples":samples}
+
+
+def _decoded_frame_hashes(path):
+    """Hash actual decoded yuv420p pixels in presentation order."""
+    import hashlib
+    result = run(["ffmpeg", "-v", "error", "-xerror", "-i", str(path),
+                  "-map", "0:v:0", "-an", "-c:v", "rawvideo", "-pix_fmt", "yuv420p",
+                  "-f", "framemd5", "-"])
+    return [line.rsplit(",", 1)[-1].strip() for line in result.stdout.splitlines()
+            if line.strip() and not line.startswith("#")]
+
+
+def _audio_start(path):
+    result = run(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                  "-show_entries", "stream=start_time", "-of", "json", str(path)])
+    streams = json.loads(result.stdout)["streams"]
+    return float(streams[0]["start_time"]) if streams else None
+
+
+def prepend_thumbnail(source_video, thumbnail, output):
+    """v11: prepend nearest whole-frame 0.1 s, never remove body frames.
+    Copy audio with a timestamp offset, not a re-encode or speed change.
+    Fail closed if decoded body or audio differs.
+    """
+    from .v11_config import config
+    from .artifacts import sha256_file
+    source_video, thumbnail, output = map(Path, (source_video, thumbnail, output))
+    if output.resolve() in {source_video.resolve(), thumbnail.resolve()}:
+        raise ValueError("FINAL_OUTPUT_COLLISION")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    cfg = config()["final"]
+    info = ffprobe(source_video)
+    if info["fps"] <= 0:
+        raise RuntimeError("FINAL_FPS_UNAVAILABLE")
+    frames = max(1, round(info["fps"] * cfg["thumbnail_seconds"]))
+    dur = frames / info["fps"]
+    w, h = info["width"], info["height"]
+    if info["duration"] + dur > cfg["max_seconds"]:
+        raise RuntimeError("FINAL_DURATION_LIMIT")
+    thumb_sha = sha256_file(thumbnail)
+    source_sha = sha256_file(source_video)
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        head = Path(tmp) / "head.mp4"
+        candidate = Path(tmp) / "candidate.mp4"
+        # Same display geometry; no crop or distortion of approved 9:16 image.
+        from PIL import Image
+        with Image.open(thumbnail) as im:
+            tw, th = im.size
+        if abs(tw / th - w / h) > 0.002:
+            raise RuntimeError("FINAL_THUMBNAIL_ASPECT_MISMATCH")
+        run(["ffmpeg", "-v", "error", "-xerror", "-y", "-loop", "1",
+             "-framerate", info["fps_expr"], "-i", str(thumbnail),
+             "-vf", f"scale={w}:{h},setsar=1,format=yuv420p",
+             "-frames:v", str(frames), "-an", "-c:v", "libx264", "-crf", "0",
+             "-pix_fmt", "yuv420p", str(head)])
+        args = ["ffmpeg", "-v", "error", "-xerror", "-y", "-i", str(head),
+                "-i", str(source_video)]
+        if info["audio_present"]:
+            args += ["-itsoffset", f"{dur:.12f}", "-i", str(source_video)]
+        args += ["-filter_complex",
+                 "[0:v]setpts=PTS-STARTPTS,setsar=1[h];[1:v]setpts=PTS-STARTPTS,setsar=1[b];[h][b]concat=n=2:v=1:a=0[v]",
+                 "-map", "[v]"]
+        if info["audio_present"]:
+            args += ["-map", "2:a:0", "-c:a", "copy"]
+        else:
+            args += ["-an"]
+        args += ["-c:v", "libx264", "-crf", "0", "-pix_fmt", "yuv420p",
+                 "-r", info["fps_expr"], "-movflags", "+faststart", str(candidate)]
+        run(args)
+        outinfo = ffprobe(candidate)
+        src_hashes = _decoded_frame_hashes(source_video)
+        head_hashes = _decoded_frame_hashes(head)
+        output_hashes = _decoded_frame_hashes(candidate)
+        if len(head_hashes) != frames or output_hashes != head_hashes + src_hashes:
+            raise RuntimeError("FINAL_FRAME_IDENTITY_FAIL")
+        src_audio = audio_content_md5(source_video)
+        out_audio = audio_content_md5(candidate)
+        if src_audio != out_audio:
+            raise RuntimeError("FINAL_AUDIO_CONTENT_FAIL")
+        if info["audio_present"]:
+            audio_shift = _audio_start(candidate) - _audio_start(source_video)
+            if abs(audio_shift - dur) > .025:
+                raise RuntimeError("FINAL_AUDIO_OFFSET_FAIL")
+        else:
+            audio_shift = None
+        dec = verify_decode(candidate)
+        if dec["result"] != "PASS" or abs(outinfo["duration"] - info["duration"] - dur) > .5 / info["fps"]:
+            raise RuntimeError("FINAL_DURATION_OR_DECODE_FAIL")
+        if sha256_file(thumbnail) != thumb_sha or sha256_file(source_video) != source_sha:
+            raise RuntimeError("FINAL_INPUT_CHANGED")
+        candidate.replace(output)
+    return {"path": str(output), "mode": "prepend_0_1s", "black_tail_start": None,
+            "thumbnail_frames": frames, "thumbnail_duration": dur, "source_info": info,
+            "output_info": ffprobe(output), "decode": dec, "audio_shift": audio_shift,
+            "body_compare": {"result": "PASS", "method": "all_decoded_frame_md5", "frames": len(src_hashes)},
+            "audio_content_md5_match": True, "thumbnail_sha256": thumb_sha,
+            "source_sha256": source_sha}
