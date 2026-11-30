@@ -98,7 +98,7 @@ def _source_frames(client,path):
         rows.extend(result)
     return rows
 
-def _audio(client,path,info,work):
+def _audio(client,path,info,work,*,repair=False):
     from .v11_audio import measure_audio,audible
     if not info["audio"]: return {"status":"NO_AUDIO","segments":[],"keep":False,"windows":[],"stats":None}
     stats=measure_audio(path)
@@ -117,6 +117,7 @@ def _audio(client,path,info,work):
           "and translate Japanese; do not guess. Mark unintelligible explicitly, never invent words. "
           "No speech requires an empty segments list. For continuous narration indicate dominant; short conversation is not dominant. "
           "翻訳欄 translation は必ず日本語で書く。英語訳・中国語の原文の繰り返しは禁止。")
+        if repair:prompt+=" Independent inspection flagged incomplete or inaccurate transcription. Re-listen from scratch, cover every audible speech interval, mark uncertain words unintelligible rather than guessing, and translate heard words into Japanese only."
         part=client.part(wav.read_bytes(),"audio/wav")
         result=client.ask(prompt,[part])
         if any(x.get("status")=="heard" and not japanese_translation(x.get("translation")) for x in result.get("segments",[]) if isinstance(x,dict)):
@@ -175,16 +176,23 @@ def analyze(payload):
     client=_models()
     work=Path(payload["job_dir"]);work.mkdir(parents=True,exist_ok=True)
     clips=[]; screen=[]; speech=[]; plans=[]; audio=[]
+    previous=payload.get("previous_analysis") if payload.get("repair_reason")=="transcript_complete" else None
+    if previous is not None and (previous.get("source_sha256")!=[s["sha256"] for s in payload["sources"]] or len(previous.get("frame_plans",[]))!=len(payload["sources"])):
+        raise RuntimeError("REANALYSIS_SOURCE_MISMATCH")
     opening=ending=False
     from .media import ffprobe
     for idx,s in enumerate(payload["sources"]):
         p=Path(s["path"])
         if sha(p)!=s["sha256"]: raise RuntimeError("SOURCE_HASH_CHANGED")
         info=probe(p); ts=timestamps(p)
-        rows=_source_frames(client,p)
+        if previous is not None:
+            old=previous["frame_plans"][idx];plan=Path(old["path"]).resolve()
+            if not plan.is_relative_to(work.resolve()) or sha(plan)!=old["sha256"]:raise RuntimeError("REANALYSIS_PLAN_CHANGED")
+            rows=json.loads(plan.read_text())
+        else:rows=_source_frames(client,p)
         if len(rows)!=info["frames"] or len(ts)!=len(rows): raise RuntimeError("SOURCE_COVERAGE_INCOMPLETE")
         spans=_spans(rows,ts,info["duration"])
-        au=_audio(client,p,info,work);audio.append(au)
+        au=_audio(client,p,info,work,repair=previous is not None);audio.append(au)
         valid=[i for i,r in enumerate(rows) if r["scene"] not in {"black","outro"}]
         if idx==0: opening=any(rows[i]["scene"]=="product" for i in valid if ts[i]<min(3,info["duration"]))
         ending=any(rows[i]["scene"]=="product" for i in valid if ts[i]>=max(0,spans[-1][1]-15))
@@ -264,7 +272,7 @@ def inspect(payload):
         parts=[client.overview(s["path"],tmp) for s in payload["sources"]]+[client.overview(path,tmp)]
         prompt=("Independently compare all original video overviews (in order) with last video (edited candidate). "
                 "Verify that valid actions/content and order are preserved, only evidenced unwanted frames removed, "
-                "audio sync is correct and transcript evidence covers audio, translated safety notices remain. "
+                "audio sync is correct and transcript evidence covers every audible speech interval, with Chinese originals and Japanese translations, never English. Explicit unintelligible intervals are valid if genuinely unclear; do not require invented words. Respect the documented removal of dominant narration. Translated safety notices remain. "
                 "If uncertain use UNKNOWN. Return {checks:{content_preserved:'PASS'|'FAIL'|'UNKNOWN',"
                 "timeline:'PASS'|'FAIL'|'UNKNOWN',audio_sync:'PASS'|'FAIL'|'UNKNOWN',"
                 "transcript_complete:'PASS'|'FAIL'|'UNKNOWN'},findings:[]}. "
