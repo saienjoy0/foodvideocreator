@@ -34,6 +34,9 @@ class AdapterBlocked(ValueError):
     pass
 
 
+DEFERRED_CODES={"GEMINI_RATE_LIMIT_DEFERRED","GEMINI_SERVICE_DEFERRED"}
+
+
 def call(command, payload, timeout):
     try:
         result = subprocess.run(shlex.split(command), input=json.dumps(payload),
@@ -163,16 +166,23 @@ def run_job(sources, job_dir, analyze_cmd, render_cmd, inspect_cmd, *, attempts=
                 save("RUNNING",analysis=analysis)
             number = len(state["attempts"]) + 1
             candidate = job / f"candidate_{number:04d}.mp4"
-            if candidate.exists():
-                # Never accept a stale candidate after an interrupted process.
+            # A rate limit during inspection is not evidence of bad video.
+            # Resume the exact unchanged rendered candidate, never a partial one.
+            resume=False
+            if previous.get("status")=="DEFERRED" and previous.get("sha256") and previous.get("render") is not None:
+                old=Path(previous["candidate"]).resolve()
+                if old.is_relative_to(job) and old.is_file() and sha(old)==previous["sha256"]:
+                    candidate=old;resume=True
+            if candidate.exists() and not resume:
                 candidate.unlink()
             entry = {"number": number, "candidate": str(candidate)}
+            if resume:entry["reused_candidate_from"]=previous["number"]
             state["attempts"].append(entry)
             save("REPAIRING", reason=None)
             payload = {"sources": manifest, "analysis": analysis, "output": str(candidate),
                        "history": state["attempts"][:-1], "attempt": number}
             try:
-                entry["render"] = call(render_cmd, payload, timeout)
+                entry["render"] = previous["render"] if resume else call(render_cmd, payload, timeout)
                 if not candidate.is_file():
                     raise ValueError("candidate missing")
                 digest = sha(candidate)
@@ -190,11 +200,14 @@ def run_job(sources, job_dir, analyze_cmd, render_cmd, inspect_cmd, *, attempts=
                     return save("PASS", master=str(candidate), master_sha256=digest, reason=None)
             except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
                 entry["errors"] = [str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__]
+                if isinstance(exc,AdapterBlocked) and str(exc) in DEFERRED_CODES:
+                    entry["status"]="DEFERRED"
+                    return save("BLOCKED",reason=str(exc),resume_available=True)
             entry["status"] = "FAIL"
             save("FAIL")
         return save("BLOCKED", reason="attempt budget exhausted; resume with same job directory")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        return save("BLOCKED", reason=str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__)
+        return save("BLOCKED", reason=str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__,resume_available=isinstance(exc,AdapterBlocked) and str(exc) in DEFERRED_CODES)
 
 
 def main(argv=None):
