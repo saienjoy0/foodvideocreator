@@ -38,6 +38,27 @@ def prepare(sources,session,job,run_id,head_sha,root,*,authorized=False):
     if not files:raise ValueError("MEDIA_SOURCE_REQUIRED")
     return prepare_bundle(files,{"operation":"stage00","authorized":True,"sources":list(files)},session,job,run_id,head_sha,root)
 
+def prepare_resume(previous_result,previous_root,session,job,run_id,head_sha,root,*,authorized=False):
+    """Only resume evidence obtained from the authenticated previous artifact."""
+    if not authorized:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
+    previous_root=Path(previous_root).resolve()
+    prior=json.loads((previous_root/"client.json").read_text())
+    if prior.get("operation")!="stage00":raise RuntimeError("MEDIA_RESUME_OPERATION_INVALID")
+    restored=restore(previous_result,previous_root)
+    if restored["status"]!="BLOCKED":raise RuntimeError("MEDIA_RESUME_NOT_BLOCKED")
+    files={n:Path(p["path"]) for n,p in prior["sources"].items() if n!="checkpoint.json"}
+    cp=previous_root/"result/checkpoint.json"
+    if not cp.is_file():raise RuntimeError("MEDIA_RESUME_CHECKPOINT_REQUIRED")
+    from .v11_gemini_resilience import Checkpoint
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="tic-validate-checkpoint-") as tmp:
+        count=Checkpoint(tmp).restore(cp,[{"name":n,"sha256":sha(p)} for n,p in files.items()])
+    state=json.loads(Path(restored["state_path"]).read_text())
+    if count!=state.get("checkpoint_entries"):raise RuntimeError("MEDIA_RESUME_CHECKPOINT_COUNT_MISMATCH")
+    names=list(files)
+    files["checkpoint.json"]=cp
+    return prepare_bundle(files,{"operation":"stage00","authorized":True,"sources":names,"resume_checkpoint":True},session,job,run_id,head_sha,root)
+
 def prepare_final(final,body,thumbnail,payload,session,job,run_id,head_sha,root,*,authorized=False):
     if not authorized:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
     files={n:Path(p).resolve() for n,p in (("final.mp4",final),("body.mp4",body),("thumbnail.jpg",thumbnail),("payload.json",payload))}
@@ -149,7 +170,7 @@ def restore(result,root):
         return v
     state=rebase(state)
     if state["status"]!=meta.get("status"):raise RuntimeError("MEDIA_RESULT_STATUS_MISMATCH")
-    if state.get("sources")!=[{"path":x["path"],"sha256":x["sha256"]} for x in record["sources"].values()]:
+    if state.get("sources")!=[{"path":x["path"],"sha256":x["sha256"]} for n,x in record["sources"].items() if n!="checkpoint.json"]:
         raise RuntimeError("MEDIA_RESULT_SOURCE_ORDER_MISMATCH")
     if state["status"]=="PASS":
         master=Path(state["master"])
@@ -168,12 +189,14 @@ def restore(result,root):
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="mode",required=True)
     q=sub.add_parser("prepare");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("sources",nargs="+");q.add_argument("--authorized",action="store_true")
+    q=sub.add_parser("prepare-resume");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("previous_result");q.add_argument("previous_root");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("prepare-final");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("final");q.add_argument("body");q.add_argument("thumbnail");q.add_argument("payload");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("prepare-rpc");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("request");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("handoff");q.add_argument("root");q.add_argument("--allow-public-ciphertext",action="store_true")
     q=sub.add_parser("restore");q.add_argument("result");q.add_argument("root")
     a=p.parse_args()
     if a.mode=="prepare":r=prepare(a.sources,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
+    elif a.mode=="prepare-resume":r=prepare_resume(a.previous_result,a.previous_root,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="prepare-final":r=prepare_final(a.final,a.body,a.thumbnail,a.payload,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="prepare-rpc":r=prepare_rpc(a.request,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="handoff":r=connector_handoff(a.root,allow_public_ciphertext=a.allow_public_ciphertext)
