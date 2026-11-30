@@ -54,7 +54,7 @@ def drive(app, start, **kwargs):
     Never mark an unverified candidate as approved and never rerun an open gate.
     """
     from .workflow import WorkflowBlocked
-    results=[]
+    results=[]; retries={}
     if app.con.execute("SELECT 1 FROM gates WHERE project_id=? AND status='OPEN'",(app.project_id,)).fetchone():
         return {"status":"WAITING_APPROVAL","results":results}
     step=start
@@ -74,11 +74,15 @@ def drive(app, start, **kwargs):
         try:
             item=app.execute(step,**args)
         except (RuntimeError,ValueError,OSError) as exc:
+            if step=="THUMBNAIL_TEXT" and "copy_lines" not in args and str(exc).startswith("V11_THUMBNAIL_") and retries.get(step,0)<2:
+                retries[step]=retries.get(step,0)+1;continue
             set_state(app.con,app.project_id,step,"BLOCKED"); app.con.commit()
             return {"status":"BLOCKED","step":step,"reason":str(exc),"results":results}
         results.append(item)
         gate=item.get("gate")
         if item.get("blocked_checks") or (gate and gate.get("blocked_checks")):
+            if step in {"THUMBNAIL_BG","THUMBNAIL_TEXT"} and "copy_lines" not in args and retries.get(step,0)<2:
+                retries[step]=retries.get(step,0)+1;continue
             return {"status":"BLOCKED","step":step,"results":results}
         if gate:
             return {"status":"WAITING_APPROVAL","step":step,"gate":gate,"results":results}
