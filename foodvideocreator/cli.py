@@ -85,6 +85,15 @@ def main(argv=None):
                        attempts=a.attempts,timeout=a.timeout)
         if result["status"]!="PASS" or sha(result["master"])!=result["master_sha256"]:
             print(json.dumps(result,ensure_ascii=False));raise SystemExit(2)
+        if os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
+            from .assets import latest_asset
+            from .v11_admission import require_master
+            existing=latest_asset(con,a.project,"MAIN_SOURCE")
+            if existing:
+                require_master(existing["path"],existing["metadata"])
+                if existing["sha256"]!=result["master_sha256"]:raise RuntimeError("V11_EXISTING_MASTER_CHANGED")
+                # Idempotent upload: resume the persisted stage, never replace approvals.
+                print(json.dumps({"asset":existing,"next":app.handle_user_command("開始")},ensure_ascii=False,indent=2,default=str));return
         asset=app.import_user_asset("MAIN_SOURCE",result["master"],
                     {"preprocess_state":str(Path(a.job_dir).resolve()/"state.json"),
                      "preprocess_sha256":result["master_sha256"],"preprocess_status":"PASS"})
