@@ -76,7 +76,7 @@ def _source_frames(client,path):
         "Return every frame ID once: "+str(ids))
         evidence=[{"id":i,"ocr":ocr(img,psm=11)} for i,img in batch]
         prompt+=" OCR evidence (may contain mistakes): "+json.dumps(evidence,ensure_ascii=False)+" Consider visible Chinese text even if classified as a title rather than subtitle; report every added text region with original and Japanese translation."
-        data=client.ask(prompt,_parts(client,batch))
+        data=client.ask(prompt,_parts(client,batch),checkpoint=True)
         result=rows_exact(data,ids)
         for r,(_,img),obs in zip(result,batch,evidence):
             r["source_ocr"]=obs["ocr"]
@@ -95,6 +95,7 @@ def _source_frames(client,path):
                     box_pixels(item["box"],img.shape[1],img.shape[0])
                 if item["kind"] in {"subtitle","title","safety"} and (not item["text"] or not japanese_translation(item["translation"])):
                     raise RuntimeError("SCREEN_TEXT_TRANSLATION_MISSING")
+        client.remember()
         rows.extend(result)
     return rows
 
@@ -119,9 +120,9 @@ def _audio(client,path,info,work,*,repair=False):
           "翻訳欄 translation は必ず日本語で書く。英語訳・中国語の原文の繰り返しは禁止。")
         if repair:prompt+=" Independent inspection flagged incomplete or inaccurate transcription. Re-listen from scratch, cover every audible speech interval, mark uncertain words unintelligible rather than guessing, and translate heard words into Japanese only."
         part=client.part(wav.read_bytes(),"audio/wav")
-        result=client.ask(prompt,[part])
+        result=client.ask(prompt,[part],checkpoint=True)
         if any(x.get("status")=="heard" and not japanese_translation(x.get("translation")) for x in result.get("segments",[]) if isinstance(x,dict)):
-            result=client.ask(prompt+" The previous translation language was invalid. Listen again. Return Japanese translation, not English.",[part])
+            result=client.ask(prompt+" The previous translation language was invalid. Listen again. Return Japanese translation, not English.",[part],checkpoint=True)
         if result.get("complete") is not True or any(type(result.get(k)) is not bool for k in ("has_speech","meaningful_sound","chinese_narration_dominant")) or not isinstance(result.get("segments"),list):
             raise RuntimeError("AUDIO_TRANSCRIPT_INCOMPLETE")
         if result["has_speech"] and not result["segments"]: raise RuntimeError("AUDIO_SPEECH_UNTRANSCRIBED")
@@ -133,6 +134,7 @@ def _audio(client,path,info,work,*,repair=False):
             if x["status"]=="heard" and (not x.get("original") or not japanese_translation(x.get("translation"))):
                 raise RuntimeError("AUDIO_TRANSLATION_MISSING")
             speech.append({**x,"start":start+a,"end":min(duration,start+b)})
+        client.remember()
         windows.append({"start":start,"end":end,"speech":result["has_speech"],"meaningful":result["meaningful_sound"],
                         "zh_dominant":result["chinese_narration_dominant"]})
     dominant=sum(x["end"]-x["start"] for x in windows if x["zh_dominant"])>duration*.60
@@ -212,7 +214,7 @@ def analyze(payload):
             "screen_text":screen,"speech":speech,"transcript_status":"PASS","audio_analysis":audio,
             "clips":clips,"opening_product":opening,"ending_product":ending,"fps":first["fps"],
             "timeline":[{"source_index":i,"start":a,"end":b} for i,a,b in timeline],"frame_plans":plans,
-            "analysis_model":client.model,"api_calls":client.calls}
+            "analysis_model":client.model,"api_calls":client.calls,"cache_hits":getattr(client,"cache_hits",0)}
 
 def clean(payload):
     _authorized()
@@ -250,7 +252,8 @@ def _inspect_frames(client,path,analysis,required,final=False,approved=None):
                 "Review all frame IDs: "+str(ids)+" OCR evidence: "+json.dumps(observations,ensure_ascii=False)
                 +" Safety notices: "+json.dumps([x for x in analysis.get("screen_text",[]) if x.get("kind")=="safety"],ensure_ascii=False)
                 +" Approved final text: "+json.dumps(approved or {},ensure_ascii=False))
-        rows=rows_exact(client.ask(prompt,_parts(client,batch)),ids)
+        rows=rows_exact(client.ask(prompt,_parts(client,batch),checkpoint=True),ids)
+        batch_pass=True
         for r in rows:
             i=r["id"]
             if r.get("logo_checked") is not True or not isinstance(r.get("findings"),list):
@@ -258,8 +261,10 @@ def _inspect_frames(client,path,analysis,required,final=False,approved=None):
             coverage["logo"].append(i);coverage["visual"].append(i)
             failed=[k for k in required if (r.get("checks") or {}).get(k)!="PASS"]
             if failed: failures.append({"frame":i,"kind":"frame_check","checks":failed})
+            if failed or r["findings"] or observations[ids.index(i)]["template_hits"]:batch_pass=False
             failures.extend({"frame":i,**f} for f in r["findings"])
             seen.append({"frame":i,"checks":r.get("checks"),"ocr":observations[ids.index(i)]["ocr"]})
+        if batch_pass:client.remember()
     return coverage,failures,seen
 
 def inspect(payload):
@@ -277,7 +282,8 @@ def inspect(payload):
                 "timeline:'PASS'|'FAIL'|'UNKNOWN',audio_sync:'PASS'|'FAIL'|'UNKNOWN',"
                 "transcript_complete:'PASS'|'FAIL'|'UNKNOWN'},findings:[]}. "
                 "Analysis evidence: "+json.dumps({k:v for k,v in analysis.items() if k!="frame_plans"},ensure_ascii=False))
-        global_report=client.ask(prompt,parts)
+        global_report=client.ask(prompt,parts,checkpoint=True)
+        if global_report.get("findings")==[] and all((global_report.get("checks") or {}).get(k)=="PASS" for k in GLOBAL_CHECKS):client.remember()
     checks={k:"PASS" for k in CHECKS}
     for k in GLOBAL_CHECKS: checks[k]=(global_report.get("checks") or {}).get(k,"UNKNOWN")
     for f in findings:
@@ -285,7 +291,7 @@ def inspect(payload):
     if not isinstance(global_report.get("findings"),list): raise RuntimeError("GLOBAL_INSPECTION_INCOMPLETE")
     findings+=global_report["findings"]
     report={"sha256":sha(path),"coverage":cov,"checks":checks,"findings":findings,
-            "frame_evidence":frames,"inspection_model":client.model,"api_calls":client.calls}
+            "frame_evidence":frames,"inspection_model":client.model,"api_calls":client.calls,"cache_hits":getattr(client,"cache_hits",0)}
     if any(len(cov[k])!=info["frames"] for k in DETECTORS): raise RuntimeError("INDEPENDENT_COVERAGE_MISMATCH")
     return report
 
