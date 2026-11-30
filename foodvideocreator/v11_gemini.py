@@ -58,6 +58,11 @@ class GeminiJSON:
             if found is not None:
                 self.cache_hits+=1
                 return found
+        from .v11_chat_route import native_enabled,native_ask
+        # Text-only primary editorial requests use the chat host. Keep review
+        # model and every actual media request on the independent Gemini route.
+        if native_enabled() and self.model==os.getenv("FVC_ANALYZE_MODEL","gemini-2.5-flash") and self.model!=os.getenv("FVC_INSPECT_MODEL","gemini-3-flash-preview") and not search and not checkpoint and all(isinstance(p,str) for p in parts):
+            return native_ask(prompt,parts)
         if self.remote_spool:
             if self.calls>=self.max_calls:raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
             self.calls+=1
