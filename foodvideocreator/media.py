@@ -171,7 +171,6 @@ def compare_video_body(source_video: str | Path, final_video: str | Path, work_d
 
 def _decoded_frame_hashes(path):
     """Hash actual decoded yuv420p pixels in presentation order."""
-    import hashlib
     result = run(["ffmpeg", "-v", "error", "-xerror", "-i", str(path),
                   "-map", "0:v:0", "-an", "-c:v", "rawvideo", "-pix_fmt", "yuv420p",
                   "-f", "framemd5", "-"])
@@ -245,11 +244,15 @@ def prepend_thumbnail(source_video, thumbnail, output):
             raise RuntimeError("FINAL_FRAME_IDENTITY_FAIL")
         src_audio = audio_content_md5(source_video)
         out_audio = audio_content_md5(candidate)
+        if info["audio_present"] and (src_audio != out_audio or abs(_audio_start(candidate) - _audio_start(source_video) - dur) > .002):
+            from .mp4_audio_edit import preserve_aac_edit
+            preserve_aac_edit(source_video, candidate, dur)
+            out_audio = audio_content_md5(candidate)
         if src_audio != out_audio:
             raise RuntimeError("FINAL_AUDIO_CONTENT_FAIL")
         if info["audio_present"]:
             audio_shift = _audio_start(candidate) - _audio_start(source_video)
-            if abs(audio_shift - dur) > .025:
+            if abs(audio_shift - dur) > .002:
                 raise RuntimeError("FINAL_AUDIO_OFFSET_FAIL")
         else:
             audio_shift = None
