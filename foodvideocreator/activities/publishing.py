@@ -14,6 +14,8 @@ def run_publishing(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
     route=route.upper(); script=get_approved(con,project_id,"SCRIPT_FINAL"); selection=get_approved(con,project_id,"SELECTION_CONFIRM")
     video=get_approved(con,project_id,"VIDEO_CANDIDATE")
     if not script or not selection or not video: raise RuntimeError("PUBLISHING_INPUTS_OR_VIDEO_APPROVAL_REQUIRED")
+    from ..v11_admission import enabled
+    if enabled() and not get_candidate(con,project_id,"FINAL_VIDEO"): raise RuntimeError("V11_FINAL_REQUIRED")
     script_data=json.loads(Path(script["path"]).read_text(encoding="utf-8")); selection_data=json.loads(Path(selection["path"]).read_text(encoding="utf-8"))
     selected_claims=list(selection_data.get("story_claims",[]))+list(selection_data.get("context_claims",[]))
     claims_data={"claims":selected_claims,"selection_artifact_id":selection["artifact_id"]}
@@ -35,7 +37,8 @@ def run_publishing(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
 
 
 def run_base_copy(con, *, project_id:str, artifact_root:str|Path, provider:AIProvider, product_info:dict[str,Any], run_id:str|None=None, rule_bundle:dict[str,Any]|None=None)->dict[str,Any]:
-    pub=get_approved(con,project_id,"PUBLISHING")
+    from ..v11_admission import enabled
+    pub=get_approved(con,project_id,"SCRIPT_FINAL" if enabled() else "PUBLISHING")
     if not pub: raise RuntimeError("PUBLISHING_APPROVAL_REQUIRED")
     result=provider.base_copy({"product_name":product_info.get("product_name"),"product_info":product_info,"rule_bundle":rule_bundle})
     art=write_json_artifact(con,project_id=project_id,artifact_type="BASE_COPY",data=result,artifact_root=artifact_root,slot="BASE_COPY",filename="base_copy.json",created_by_run_id=run_id,dependencies=[(pub["artifact_id"],pub["sha256"])])
