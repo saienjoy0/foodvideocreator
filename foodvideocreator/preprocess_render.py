@@ -48,7 +48,7 @@ def atempo(speed):
     return ",".join(factors)
 
 
-def geometry(info, retain):
+def geometry(info, retain, crop_center=.5):
     w,h=info["width"],info["height"]
     if w*16==h*9:
         return "[0:v]scale=1080:1920,setsar=1[v0]"
@@ -57,7 +57,10 @@ def geometry(info, retain):
     cw=min(w,int(w*retain)//2*2)
     if cw<2:
         raise ValueError("invalid crop")
-    return (f"[0:v]crop={cw}:ih:(iw-ow)/2:0,split[front][bg];"
+    if not math.isfinite(crop_center) or not 0<=crop_center<=1:
+        raise ValueError("invalid crop center")
+    x=max(0,min(w-cw,round(crop_center*w-cw/2)))
+    return (f"[0:v]crop={cw}:ih:{x}:0:exact=1,split[front][bg];"
             "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=35:2[b];"
             "[front]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[f];"
             "[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1[v0]")
@@ -99,7 +102,7 @@ def render(payload):
             raise ValueError("trim past source")
         part=work/f"part_{j:04d}.mp4"
         args=["-ss",str(a),"-t",str(b-a),"-i",str(paths[i])]
-        filters=geometry(originals[i],float(clips[i].get("retain_width",0.75)))
+        filters=geometry(originals[i],float(clips[i].get("retain_width",0.75)),float(clips[i].get("crop_center",.5)))
         filters+=f";[v0]setpts=(PTS-STARTPTS)/{speed:.12f},fps={fps},format=yuv420p[v]"
         if audio:
             if originals[i]["audio"] and clips[i].get("keep_audio",True):
