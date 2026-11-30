@@ -51,6 +51,10 @@ class PipelineApp:
         self.engine=WorkflowEngine(contract_path); self.ai=ai_provider; self.voice=voice_provider; self.image=image_provider; self.rules_dir=Path(rules_dir); self.assets_dir=Path(assets_dir)
         startup=validate_startup(contract_path=contract_path,rules_dir=self.rules_dir)
         if startup["result"]!="PASS": raise RuntimeError("STARTUP_VALIDATION_FAILED:"+json.dumps(startup,ensure_ascii=False,default=str))
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_flow import apply_contract
+            apply_contract(self.engine)
 
     def _video_seconds(self) -> float:
         art=get_approved(self.con,self.project_id,"ANALYSIS") or get_candidate(self.con,self.project_id,"ANALYSIS")
@@ -122,6 +126,16 @@ class PipelineApp:
         elif step_name=="THUMBNAIL_TEXT": result=run_thumbnail_text(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,copy_lines=kwargs.get("copy_lines"),rule_bundle=rule_bundle)
         elif step_name=="FINAL": result=run_final(self.con,project_id=self.project_id,artifact_root=self.artifact_root,rule_bundle=rule_bundle)
         else: raise KeyError(step_name)
+        if enabled():
+            from .v11_flow import INTERNAL, internal_accept
+            if step_name in INTERNAL:
+                failed=self._blocking_check_failures(step_name)
+                if failed:
+                    set_state(self.con,self.project_id,step_name,"BLOCKED"); self.con.commit()
+                    return {"step":step_name,"result":result,"gate":None,"blocked_checks":failed,"next_step":None}
+                internal_accept(self,step_name,GATE_SLOT[step_name])
+                set_state(self.con,self.project_id,step_name,"COMPLETE"); self.con.commit()
+                return {"step":step_name,"result":result,"gate":None,"internal_qa":True}
         if self.engine.step(step_name).get("opens_gate"):
             gate=self._open_step_gate(step_name)
             if gate and gate.get("blocked_checks"): set_state(self.con,self.project_id,step_name,"BLOCKED")
@@ -185,6 +199,10 @@ class PipelineApp:
         raise RuntimeError(f"UNKNOWN_GATE_STAGE:{stage}")
 
     def _execute_next_after(self, step_name:str, **kwargs:Any) -> dict[str,Any]:
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_flow import drive,next_step
+            return drive(self,next_step(self,step_name),**kwargs)
         next_step=self.engine.step(step_name).get("next_step")
         if next_step in {None,"END"}: return {"status":"END"}
         if next_step=="ROUTE_DEPENDENT": next_step=self.engine.resolve_route_dependent(self.con,self.project_id)
@@ -219,6 +237,9 @@ class PipelineApp:
             return {"command":cmd,"next":self.execute("SELECTION_CONFIRM",ranks=list(ranks),editorial_override=True,**kwargs)}
         if intent=="RANK_SELECTION": return {"command":cmd,"next":self.execute("SELECTION_CONFIRM",ranks=cmd["ranks"],**kwargs)}
         if intent=="ROUTE":
+            if enabled() and not get_candidate(self.con,self.project_id,"TIPS_SCRIPT"):
+                set_directive(self.con,self.project_id,"ROUTE",cmd["route"])
+                return {"command":cmd,"status":"ROUTE_SAVED"}
             self.execute("ROUTE_SELECTION",route=cmd["route"]); return {"command":cmd,"next":self.execute("CTA",cta_none=bool(cmd.get("cta_none")),**kwargs)}
         if intent=="BGM":
             if enabled():
@@ -229,6 +250,9 @@ class PipelineApp:
                     return {"command":cmd,"status":"WAITING_BGM","prompt":"②fixed_bgm ③How_to_Cook ④わくわくクッキングタイム的なBGM"}
             set_directive(self.con,self.project_id,"BGM_POLICY",cmd["value"])
             if self._resolve_audio_policy_if_possible() is None and get_directive(self.con,self.project_id,"AUDIO_POLICY") is None: return {"command":cmd,"status":"WAITING_AUDIO_POLICY"}
+            if enabled():
+                from .v11_flow import drive
+                return {"command":cmd,"next":drive(self,"PRODUCTION",**kwargs)}
             return {"command":cmd,"next":self.execute("PRODUCTION",**kwargs)}
         if intent=="PUBLISHING": return {"command":cmd,"next":self.execute(self.engine.resolve_route_dependent(self.con,self.project_id),**kwargs)}
         if intent=="BASE_COPY": return {"command":cmd,"next":self.execute("BASE_COPY",**kwargs)}
@@ -252,6 +276,14 @@ class PipelineApp:
         if intent=="START_OR_NEXT":
             open_gate_row=self.con.execute("SELECT gate_id,stage FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
             if open_gate_row: return {"command":cmd,"status":"WAITING_APPROVAL","gate":dict(open_gate_row)}
+            if enabled():
+                from .v11_flow import drive,next_step
+                st=get_state(self.con,self.project_id)
+                stage=st["stage"]
+                if stage in self.engine.contract["steps"]:
+                    start=next_step(self,stage) if st["substate"]=="COMPLETE" else stage
+                else: start="VIDEO_ANALYSIS"
+                return {"command":cmd,"next":drive(self,start,**kwargs)}
             analysis=get_candidate(self.con,self.project_id,"ANALYSIS")
             if not analysis:
                 src=latest_asset(self.con,self.project_id,"MAIN_SOURCE")
