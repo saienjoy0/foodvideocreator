@@ -48,7 +48,30 @@ def main():
                     status[label]="PASS" if response.get("color","").lower()=="red" else "FAIL"
                 except Exception as exc:status[label]="BLOCKED:"+type(exc).__name__+":"+str(exc)[:100]
         except Exception as exc:status["media_error_type"]=type(exc).__name__
+        try:
+            from .v11_provider import GeminiAIProvider
+            path=root/"restored/a001.wav"
+            if not path.is_file():raise RuntimeError("TTS smoke prerequisite")
+            q=GeminiAIProvider().verify_line(path,"こんにちは。",wav_info(path)["seconds"])
+            status["speech_review"]="PASS" if q.get("matched") is True and q.get("natural_speed") is True else "FAIL"
+        except Exception as exc:status["speech_review"]="BLOCKED:"+type(exc).__name__+":"+str(exc)[:100]
+        try:
+            from .v11_gemini import GeminiJSON
+            g=GeminiJSON("gemini-2.5-flash",max_calls=1)
+            q=g.ask('Search the web for the capital of Japan. Return JSON {"capital":"Tokyo"} with grounding.',search=True)
+            status["search"]="PASS" if q.get("capital","").lower()=="tokyo" and q.get("_grounding") else "FAIL"
+        except Exception as exc:status["search"]="BLOCKED:"+type(exc).__name__+":"+str(exc)[:100]
+        try:
+            from .v11_provider import GeminiImageProvider
+            from PIL import Image,ImageDraw
+            im=Image.new("RGB",(270,480),(230,210,160))
+            ImageDraw.Draw(im).ellipse((45,140,225,320),fill=(210,20,20))
+            im.save(root/"apple.png")
+            GeminiImageProvider().reconstruct_food_background(root/"apple.png",root/"generated.png",{})
+            with Image.open(root/"generated.png") as im:
+                status["image_generation"]="PASS" if im.size==(1080,1920) else "FAIL"
+        except Exception as exc:status["image_generation"]="BLOCKED:"+type(exc).__name__
     print(json.dumps(status,ensure_ascii=False))
-    return 0 if status.get("tts")=="COMPLETE" and all(status.get(x)=="PASS" for x in ("encrypted_roundtrip","analysis")) and any(status.get(x)=="PASS" for x in ("inspection_pro","inspection_lite","inspection_3")) else 2
+    return 0 if status.get("tts")=="COMPLETE" and all(status.get(x)=="PASS" for x in ("encrypted_roundtrip","analysis","speech_review","search","image_generation")) and any(status.get(x)=="PASS" for x in ("inspection_pro","inspection_lite","inspection_3")) else 2
 
 if __name__=="__main__":raise SystemExit(main())
