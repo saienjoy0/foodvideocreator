@@ -27,3 +27,5 @@ jobs:
           retention-days: 7
 
 # Bundle revision: remote media and transcript-specific recovery.
+
+# Phase 2: upload-first media transport and regression tests.
