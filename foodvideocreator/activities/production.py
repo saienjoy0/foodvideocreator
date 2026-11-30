@@ -12,6 +12,7 @@ from ..directives import get_directive
 from ..media import audio_duration, ffprobe, render_with_ass, verify_decode
 from ..providers.base import AIProvider, VoiceProvider
 from ..runs import fingerprint
+from ..v11_config import subtitle_anchor_ratio
 from ..subtitles import build_ass, evenly_time_texts, render_design_previews, normalize_cues, validate_cue_timing
 
 
@@ -119,7 +120,7 @@ def run_production(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
     if preview_qa["result"]!="PASS": raise RuntimeError("SUBTITLE_DESIGN_PREVIEW_FAIL")
     record_check(con,project_id,"CHECK_SUBTITLE_TIMING",artifact_id=timing_art["artifact_id"],artifact_sha256=timing_art["sha256"],measurement={"source":timing_source,**timing_qa},result=timing_qa["result"])
     ass=build_ass(cues,work/"subtitles.ass",width=info["width"],height=info["height"])
-    subtitle_art=commit_file_artifact(con,project_id=project_id,artifact_type="SUBTITLE",source_path=ass,artifact_root=artifact_root,slot="SUBTITLE",created_by_run_id=run_id,dependencies=[(script["artifact_id"],script["sha256"]),(timing_art["artifact_id"],timing_art["sha256"])],metadata={"max_lines":2,"color":"#FFB300","anchor_y":.833,"safe_x":[.1,.9],"safe_y":[.62,.88]})
+    subtitle_art=commit_file_artifact(con,project_id=project_id,artifact_type="SUBTITLE",source_path=ass,artifact_root=artifact_root,slot="SUBTITLE",created_by_run_id=run_id,dependencies=[(script["artifact_id"],script["sha256"]),(timing_art["artifact_id"],timing_art["sha256"])],metadata={"max_lines":2,"color":"#FFB300","anchor_y":subtitle_anchor_ratio(),"safe_x":[.1,.9],"safe_y":[.62,.88]})
     bgm_path,bgm_volume=_bgm_config(con,project_id,assets_dir)
     output=work/"video_candidate.mp4"
     preserve_original=plan["audio_policy"]!="REPLACE_SPEECH" and info["audio_present"]
