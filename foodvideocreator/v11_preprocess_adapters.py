@@ -266,8 +266,41 @@ def inspect(payload):
     if any(len(cov[k])!=info["frames"] for k in DETECTORS): raise RuntimeError("INDEPENDENT_COVERAGE_MISMATCH")
     return report
 
+def final(payload):
+    from .media import ffprobe,_decoded_frame_hashes,_audio_start,audio_content_md5,verify_decode
+    from .v11_admission import FINAL_CHECKS
+    from .v11_config import config
+    from PIL import Image
+    import numpy as np
+    path=Path(payload["video"]); body=Path(payload["approved_video_path"]); thumb=Path(payload["approved_thumbnail_path"])
+    if sha(path)!=payload["sha256"] or sha(body)!=payload["approved_video_sha256"] or sha(thumb)!=payload["approved_thumbnail_sha256"]:
+        raise RuntimeError("FINAL_INSPECTION_INPUT_SHA")
+    info=ffprobe(body); out=ffprobe(path); fps=info["fps"]
+    n=max(1,round(fps*config()["final"]["thumbnail_seconds"]))
+    a,b=_decoded_frame_hashes(body),_decoded_frame_hashes(path)
+    body_ok=b[n:]==a and len(b)==len(a)+n
+    thumb_pixels=np.asarray(Image.open(thumb).convert("RGB").resize((out["width"],out["height"])),dtype=np.float32)
+    prefix=[]
+    for i,img in frame_stream(path):
+        if i>=n: break
+        prefix.append(float(np.abs(img[:,:,::-1].astype(np.float32)-thumb_pixels).mean()))
+    thumb_ok=len(prefix)==n and max(prefix)<5.0 and len(set(b[:n]))==1
+    audio_ok=audio_content_md5(body)==audio_content_md5(path)
+    if info["audio_present"]:
+        audio_ok=audio_ok and abs(_audio_start(path)-_audio_start(body)-n/fps)<=.002
+    timeline_ok=body_ok and abs(out["duration"]-info["duration"]-n/fps)<=.5/fps
+    client=_models(True)
+    cov,findings,frames=_inspect_frames(client,path,payload["analysis"],FINAL_FRAME,final=True,approved=payload["approved_text"])
+    checks={k:"UNKNOWN" for k in FINAL_CHECKS}
+    for k,v in {"body_preserved":body_ok,"thumbnail_identity":thumb_ok,"thumbnail_at_start":thumb_ok,"audio_sync":audio_ok,"timeline":timeline_ok,"full_decode":verify_decode(path)["result"]=="PASS"}.items():
+        checks[k]="PASS" if v else "FAIL"
+    for k in FINAL_FRAME:
+        checks[k]="PASS" if len(frames)==len(b) and all((f.get("checks") or {}).get(k)=="PASS" for f in frames) else "FAIL"
+    return {"sha256":sha(path),"master_sha256":payload["master_sha256"],"approved_video_sha256":sha(body),"approved_thumbnail_sha256":sha(thumb),
+            "coverage":cov,"checks":checks,"findings":findings,"frame_evidence":frames,"thumbnail_mae":prefix,"inspection_model":client.model}
+
 def main(argv=None):
-    p=argparse.ArgumentParser();p.add_argument("operation",choices=["analyze","clean","inspect"])
+    p=argparse.ArgumentParser();p.add_argument("operation",choices=["analyze","clean","inspect","final"])
     a=p.parse_args(argv);payload=json.load(sys.stdin)
     try:
         result=globals()[a.operation](payload)
