@@ -24,6 +24,9 @@ def providers_for(args):
         from .v11_actions_bridge import ActionsVoiceProvider
         import sys
         os.environ.setdefault("FVC_FINAL_INSPECT",shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters final")
+        if os.getenv("FVC_CHAT_LOCAL_FIRST")=="1":
+            from .v11_chat_route import ConnectorVoiceProvider
+            return GeminiAIProvider(),ConnectorVoiceProvider(),GeminiImageProvider()
         return GeminiAIProvider(),ActionsVoiceProvider(),GeminiImageProvider()
     ai_cmd=_cmd(args.ai_command or os.environ.get("FVC_AI_COMMAND"))
     voice_cmd=_cmd(args.voice_command or os.environ.get("FVC_VOICE_COMMAND"))
@@ -45,6 +48,7 @@ def main(argv=None):
     p.add_argument("--ai-command",help="External AI JSON command; alternatively FVC_AI_COMMAND")
     p.add_argument("--voice-command",help="External voice command; alternatively FVC_VOICE_COMMAND")
     p.add_argument("--image-command",help="External image command; alternatively FVC_IMAGE_COMMAND")
+    p.add_argument("--chat-local-first",metavar="PRIVATE_DIR",help="Keep media local; use private native and encrypted connector handoffs")
     sub=p.add_subparsers(dest="cmd",required=True)
     sub.add_parser("init")
     q=sub.add_parser("validate"); q.add_argument("--step")
@@ -59,6 +63,9 @@ def main(argv=None):
     q=sub.add_parser("background-handoff"); q.add_argument("path")
     sub.add_parser("status")
     a=p.parse_args(argv)
+    if a.chat_local_first:
+        from .v11_chat_route import configure
+        configure(a.chat_local_first)
     con=init_db(a.db)
     if a.cmd=="init":
         try:create_project(con,a.project,None)
