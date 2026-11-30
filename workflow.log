@@ -1,0 +1,9 @@
+REUSED a02 3.091
+REUSED a03 2.34
+REUSED a04 2.76
+REUSED a05 3.131
+REUSED a06 2.82
+REUSED a07 3.72
+BATCH: 6 already valid; 1 missing
+OK a01 gemini-3.8-flash-lite-tts 2.94
+FINISHED: 7/7; 0 failed; fatal=False
