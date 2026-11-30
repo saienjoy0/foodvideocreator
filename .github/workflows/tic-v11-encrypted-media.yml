@@ -1,0 +1,63 @@
+name: TIC v11 encrypted media
+on:
+  push:
+    branches: [tic-preprocess-qa-20261130]
+    paths: ['v11_media_sessions/*.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install processing environment
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-chi-tra fonts-noto-cjk
+          python -m pip install -q '.[v11]'
+      - name: Resolve exact session
+        id: session
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- v11_media_sessions/)
+          [[ "${#files[@]}" == 1 ]]
+          [[ "${files[0]}" =~ ^v11_media_sessions/[a-f0-9]{32}\.json$ ]]
+          job="$(basename "${files[0]}" .json)"
+          python -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"version":1,"job":sys.argv[2]}' "${files[0]}" "$job"
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+          umask 077
+          python -m foodvideocreator.v11_media_worker init "$job" "$RUNNER_TEMP/tic-media"
+      - name: Publish session public key only
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-media-public-${{ steps.session.outputs.job }}
+          path: ${{ runner.temp }}/tic-media/session.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Run encrypted authorized media request
+        env:
+          JOB: ${{ steps.session.outputs.job }}
+        run: |
+          umask 077
+          test -n "$GEMINI_API_KEY"
+          python -m foodvideocreator.v11_media_worker run "$JOB" "$RUNNER_TEMP/tic-media" --output "$RUNNER_TEMP/tic-result/result.enc"
+      - name: Return encrypted evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic-media-result-${{ steps.session.outputs.job }}
+          path: ${{ runner.temp }}/tic-result/result.enc
+          if-no-files-found: warn
+          retention-days: 7
