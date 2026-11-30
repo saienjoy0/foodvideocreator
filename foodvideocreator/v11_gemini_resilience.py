@@ -65,7 +65,7 @@ class Checkpoint:
             if canonical(self.get(key))!=canonical(response):raise RuntimeError("GEMINI_CHECKPOINT_CONFLICT")
             return
         existing=list(self.root.glob("*.json"))
-        if len(existing)>=MAX_ENTRIES or sum(p.stat().st_size for p in existing)+len(raw)>MAX_CACHE_BYTES:return
+        if len(existing)>=MAX_ENTRIES or sum(p.stat().st_size for p in existing)+len(raw)>MAX_CACHE_BYTES-1024*1024:return
         atomic(path,raw)
     def export(self,path,sources):
         entries=[]
