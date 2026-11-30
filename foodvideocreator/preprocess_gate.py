@@ -38,7 +38,7 @@ DEFERRED_CODES={"GEMINI_RATE_LIMIT_DEFERRED","GEMINI_SERVICE_DEFERRED","GEMINI_C
 
 
 def is_deferred(code):
-    return code in DEFERRED_CODES or bool(re.fullmatch(r"V11_REMOTE_GEMINI_PENDING:[a-f0-9]{64}",code))
+    return code in DEFERRED_CODES or bool(re.fullmatch(r"V11_REMOTE_GEMINI_(?:PENDING|RETRY_DEFERRED):[a-f0-9]{64}",code))
 
 
 def call(command, payload, timeout):
