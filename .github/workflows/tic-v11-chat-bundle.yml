@@ -25,3 +25,5 @@ jobs:
           path: ${{ runner.temp }}/tic-v11-code.zip
           if-no-files-found: error
           retention-days: 7
+
+# Bundle revision: remote media and transcript-specific recovery.
