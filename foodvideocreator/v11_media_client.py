@@ -43,6 +43,38 @@ def prepare_final(final,body,thumbnail,payload,session,job,run_id,head_sha,root,
     files={n:Path(p).resolve() for n,p in (("final.mp4",final),("body.mp4",body),("thumbnail.jpg",thumbnail),("payload.json",payload))}
     return prepare_bundle(files,{"operation":"final_qa","authorized":True},session,job,run_id,head_sha,root)
 
+def connector_handoff(root):
+    """Export ciphertext-only line-wrapped TXT files for the ChatGPT file reader.
+
+    Never include local request.key, client.json, original media or transcripts.
+    Git blob SHA-1 checks exact reconstructed bytes before publishing the tree.
+    """
+    import hashlib
+    root=Path(root).resolve()
+    header=json.loads((root/"header.json").read_text())
+    from .v11_media_transport import digest,CHUNK
+    from .v11_voice_transport import aad
+    job=header["job"];aad(job,"media-session")
+    records=[]
+    out=root/"handoff";out.mkdir(exist_ok=False,mode=0o700)
+    for i,entry in enumerate(header["chunks"]):
+        name=f"part_{i:04d}.b64";raw=(root/name).read_bytes()
+        data=base64.b64decode(raw,validate=True)
+        if not 0<len(data)<=CHUNK or len(data)!=entry["size"] or digest(data)!=entry["sha256"]:
+            raise RuntimeError("MEDIA_HANDOFF_CHUNK_MISMATCH")
+        txt=out/(name+".txt")
+        txt.write_bytes(b"\n".join(raw[j:j+1024] for j in range(0,len(raw),1024)))
+        records.append({"name":name,"path":str(txt),"bytes":len(raw),
+                        "git_blob_sha":hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest(),
+                        "format":"base64_lines"})
+    raw=(root/"header.json").read_bytes()
+    txt=out/"header.txt";txt.write_bytes(raw)
+    records.append({"name":"header.json","path":str(txt),"bytes":len(raw),
+                    "git_blob_sha":hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest(),"format":"exact_json"})
+    manifest={"job":job,"run_id":header["run_id"],"head_sha":header["head_sha"],"files":records}
+    (out/"index.json").write_text(json.dumps(manifest,indent=2))
+    return manifest
+
 def restore(result,root):
     root=Path(root).resolve();record=json.loads((root/"client.json").read_text())
     data=open_output(Path(result).read_bytes(),record["job"],(root/"request.key").read_bytes())
@@ -99,10 +131,12 @@ def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="mode",required=True)
     q=sub.add_parser("prepare");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("sources",nargs="+");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("prepare-final");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("final");q.add_argument("body");q.add_argument("thumbnail");q.add_argument("payload");q.add_argument("--authorized",action="store_true")
+    q=sub.add_parser("handoff");q.add_argument("root")
     q=sub.add_parser("restore");q.add_argument("result");q.add_argument("root")
     a=p.parse_args()
     if a.mode=="prepare":r=prepare(a.sources,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="prepare-final":r=prepare_final(a.final,a.body,a.thumbnail,a.payload,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
+    elif a.mode=="handoff":r=connector_handoff(a.root)
     else:r=restore(a.result,a.root)
     print(json.dumps(r,ensure_ascii=False))
     return 0 if r.get("status")!="BLOCKED" else 2
