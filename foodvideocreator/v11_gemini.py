@@ -40,8 +40,8 @@ class GeminiJSON:
                 resp=self.client.models.generate_content(model=self.model,contents=[prompt,*parts],
                     config=self.types.GenerateContentConfig(**config))
                 s=(resp.text or "").strip()
-                if s.startswith("\`\`\`"):
-                    s=s.split("\n",1)[1].rsplit("\`\`\`",1)[0].strip()
+                if s.startswith(chr(96)*3):
+                    s=s.split("\n",1)[1].rsplit(chr(96)*3,1)[0].strip()
                 data=json.loads(s)
                 if not isinstance(data,dict): raise ValueError("object required")
                 if search:
