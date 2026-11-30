@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -207,11 +208,18 @@ def run_cta(con, *, project_id: str, artifact_root: str | Path, provider:AIProvi
     art=write_json_artifact(con,project_id=project_id,artifact_type="CTA_SCRIPT",data={"text":cta_text,"display_text":cta_text,"segment_texts":segment_texts,"selected_hook":selected_hook,"route":route,"cta_policy":policy},artifact_root=artifact_root,slot="CTA_SCRIPT",filename="cta_script.json",created_by_run_id=run_id,dependencies=[(tips["artifact_id"],tips["sha256"])])
     expected_policy="NONE" if cta_none else "BASE" if route=="B" else "LIKE_FOLLOW"
     policy_ok=policy==expected_policy
+    if enabled():
+        original={str(x.get("segment_id")):str(x.get("text") or "") for x in data.get("segment_texts") or []}
+        updated={str(x.get("segment_id")):str(x.get("text") or "") for x in segment_texts}
+        ordered=[str(x["segment_id"]) for x in sorted(attention,key=lambda x:float(x["start_sec"])) if x["mode"]=="NARRATION_REQUIRED"]
+        changed={k for k in original.keys()|updated.keys() if original.get(k)!=updated.get(k)}
+        policy_ok=policy_ok and original.keys()==updated.keys() and changed.issubset(set(ordered[-2:]) if not cta_none else set())
+        if cta_none: policy_ok=policy_ok and cta_text==text
     record_check(con,project_id,"CHECK_CTA_POLICY",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"route":route,"policy":policy,"expected_policy":expected_policy,"policy_match":policy_ok,"density":density},result="PASS" if density["result"]=="PASS" and policy_ok else "FAIL")
     return {"artifact":art,"policy":policy,"density":density}
 
 
-def run_script_final(con, *, project_id: str, artifact_root: str | Path, video_seconds: float, density_override: bool=False, estimated_chars_per_second: float=10.0, run_id: str|None=None, rule_bundle:dict[str,Any]|None=None) -> dict[str, Any]:
+def run_script_final(con, *, project_id: str, artifact_root: str | Path, video_seconds: float, density_override: bool=False, estimated_chars_per_second: float=10.0, run_id: str|None=None, rule_bundle:dict[str,Any]|None=None, provider: AIProvider|None=None) -> dict[str, Any]:
     cta=get_approved(con,project_id,"CTA_SCRIPT")
     if not cta: raise RuntimeError("CTA_APPROVAL_REQUIRED")
     data=json.loads(Path(cta["path"]).read_text(encoding="utf-8"))
@@ -232,16 +240,38 @@ def run_script_final(con, *, project_id: str, artifact_root: str | Path, video_s
     else:
         estimated_voice=density["estimated_voice_seconds"] if enabled() else len(spoken_text.replace("\n",""))/estimated_chars_per_second
         voice_check="PASS" if estimated_voice <= video_seconds and (not enabled() or (density["result"]=="PASS" and spoken_text==text)) else "FAIL"; voice_skipped=False
-    art=write_json_artifact(con,project_id=project_id,artifact_type="SCRIPT_FINAL",data={"text":text,"display_text":text,"spoken_text":spoken_text,"segment_texts":segment_texts,"selected_hook":selected_hook,"pronunciation_map":pronunciation_map},artifact_root=artifact_root,slot="SCRIPT_FINAL",filename="script_final.json",created_by_run_id=run_id,dependencies=[(cta["artifact_id"],cta["sha256"])])
+    review=None
+    final_review_required=("facts_supported","recipe_order","first_time_clarity","no_redundancy","hook_payoff","cta_policy","meaningful_information","preserved_required_claims")
+    if enabled():
+        _,analysis=_analysis(con,project_id)
+        selection=_approved_selection(con,project_id)
+        payload={"exact_text":text,"text_sha256":hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                 "segment_texts":segment_texts,"selected_hook":selected_hook,"attention_segments":attention,
+                 "analysis":analysis,"selection":selection,"route":data.get("route"),"cta_policy":data.get("cta_policy"),
+                 "pacing":density,"rule_bundle":rule_bundle}
+        if provider is not None and callable(getattr(provider,"review_final_script",None)):
+            review=provider.review_final_script(payload)
+        else:
+            review={"checks":{},"reasons":["INDEPENDENT_FINAL_REVIEW_REQUIRED"]}
+        if not isinstance(review,dict): review={"checks":{},"reasons":["INVALID_REVIEW"]}
+        if not isinstance(review.get("checks"),dict): review["checks"]={}
+        review={"text_sha256":payload["text_sha256"],"checks":review["checks"],"reasons":review.get("reasons",[])}
+    art=write_json_artifact(con,project_id=project_id,artifact_type="SCRIPT_FINAL",data={"text":text,"display_text":text,"spoken_text":spoken_text,"segment_texts":segment_texts,"selected_hook":selected_hook,"pronunciation_map":pronunciation_map,**({"independent_final_review":review} if enabled() else {})},artifact_root=artifact_root,slot="SCRIPT_FINAL",filename="script_final.json",created_by_run_id=run_id,dependencies=[(cta["artifact_id"],cta["sha256"])])
     record_check(con,project_id,"CHECK_SCRIPT_DENSITY_FINAL",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement=density,result=density["result"])
     prior_fact=con.execute("SELECT result,measurement_json FROM checks WHERE project_id=? AND check_type='CHECK_FACT_INTEGRITY' ORDER BY check_id DESC LIMIT 1",(project_id,)).fetchone()
     fact_result=prior_fact[0] if prior_fact else "FAIL"
-    record_check(con,project_id,"CHECK_FACT_INTEGRITY",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"inherited_from_approved_chain":True},result=fact_result)
+    if enabled():
+        fact_result="PASS" if all(review["checks"].get(k) is True for k in final_review_required) else "FAIL"
+        fact_measure={"independent_final_review":review,"required_checks":list(final_review_required)}
+    else:
+        fact_measure={"inherited_from_approved_chain":True}
+    record_check(con,project_id,"CHECK_FACT_INTEGRITY",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement=fact_measure,result=fact_result)
     lab=get_candidate(con,project_id,"SCRIPT_LAB")
     payoff="FAIL"
     if lab:
         lab_data=json.loads(Path(lab["path"]).read_text(encoding="utf-8")); payoff="PASS" if (lab_data.get("hook_payoff") or {}).get("status")=="CLOSED" else "FAIL"
-    record_check(con,project_id,"CHECK_HOOK_PAYOFF",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"script_lab_artifact_id":lab["artifact_id"] if lab else None},result=payoff)
+    if enabled(): payoff="PASS" if review["checks"].get("hook_payoff") is True else "FAIL"
+    record_check(con,project_id,"CHECK_HOOK_PAYOFF",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"script_lab_artifact_id":lab["artifact_id"] if lab else None,**({"final_review":review} if enabled() else {})},result=payoff)
     record_check(con,project_id,"CHECK_VOICE_PREFLIGHT",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"estimated_voice_duration":estimated_voice,"available":video_seconds,"skipped":voice_skipped},result=voice_check)
     return {"artifact":art,"density":density,"voice_preflight":{"estimated":estimated_voice,"result":voice_check}}
 
