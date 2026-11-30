@@ -100,8 +100,31 @@ def run_production(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
     info=ffprobe(source["path"])
     script_data=json.loads(Path(script["path"]).read_text(encoding="utf-8")); text=script_data["spoken_text"]
     work=project_artifact_root(artifact_root,project_id)/".work"; work.mkdir(parents=True,exist_ok=True)
+    from ..v11_admission import enabled
     voice_path=None
-    if plan["voice_required"]:
+    v11_schedule=None
+    if enabled():
+        from ..artifacts import artifact_is_fresh
+        from ..v11_voice_schedule import make_voice_plan,render_voice_schedule
+        from ..v11_voice_recovery import validate_request
+        if not artifact_is_fresh(con,script["artifact_id"]) or not artifact_is_fresh(con,lock["artifact_id"]):
+            raise RuntimeError("V11_SCRIPT_LOCK_STALE")
+        blocks=make_voice_plan(script_data,adata)
+        root=work/("voice_"+script["sha256"][:20]);root.mkdir(exist_ok=True)
+        profile_file=root/"profile.json"
+        if profile_file.exists(): profile=json.loads(profile_file.read_text())
+        else:
+            profile=get_directive(con,project_id,"VOICE_PROFILE") or provider.select_voice({"analysis":adata,"script":script_data})
+            profile={**profile,"style":profile["style"]+" 自然な間と明瞭な発音。早口や強制高速化は禁止。"}
+            profile_file.write_text(json.dumps(profile,ensure_ascii=False),encoding="utf-8")
+        request={"profile":profile,"lines":[line for block in blocks for line in block["lines"]]}
+        validate_request(request)
+        batch=voice_provider.synthesize_batch(request,root)
+        voice_path=root/"voice.wav"
+        v11_schedule=render_voice_schedule(blocks,batch["wav_dir"],voice_path,provider.verify_line,info["duration"])
+        voice_art=commit_file_artifact(con,project_id=project_id,artifact_type="VOICE",source_path=voice_path,artifact_root=artifact_root,slot="VOICE",created_by_run_id=run_id,dependencies=[(script["artifact_id"],script["sha256"])],metadata={"profile":profile,"run_id":batch.get("run_id"),"schedule":v11_schedule})
+        record_check(con,project_id,"CHECK_ACTUAL_VOICE_DURATION",artifact_id=script["artifact_id"],artifact_sha256=script["sha256"],measurement=v11_schedule,result="PASS")
+    elif plan["voice_required"]:
         voice_fp=fingerprint({"script_sha":script["sha256"],"audio_policy":plan["audio_policy"],"chars_per_second":10.0,"rule_bundle_sha":(rule_bundle or {}).get("sha256")})
         voice_art=find_fresh_by_fingerprint(con,project_id,"VOICE",voice_fp)
         if voice_art:
@@ -117,7 +140,11 @@ def run_production(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
         voice_art=None
         record_check(con,project_id,"CHECK_ACTUAL_VOICE_DURATION",artifact_id=script["artifact_id"],artifact_sha256=script["sha256"],measurement={"skipped_by_plan":True},result="PASS",blocking=False)
     align_duration=min(info["duration"], audio_duration(voice_path) if voice_path else info["duration"])
-    if plan["mode"] in {"GENERATED_JA_VOICE","EXISTING_JA_VOICE"}:
+    if enabled():
+        cues=v11_schedule["cues"]
+        timing_source="verified_individual_wav_schedule"
+        if "".join(c["text"] for c in cues)!=script_data["display_text"]: raise RuntimeError("V11_SUBTITLE_TEXT_CHANGED")
+    elif plan["mode"] in {"GENERATED_JA_VOICE","EXISTING_JA_VOICE"}:
         aligned=provider.align_audio({"text":script_data["display_text"],"audio_path":str(voice_path) if voice_path else source["path"],"duration":align_duration,"mode":plan["mode"],"rule_bundle":rule_bundle})
         cues=normalize_cues(aligned.get("cues",[]),align_duration)
         timing_source=aligned.get("method","provider_alignment")
@@ -154,6 +181,9 @@ def run_production(con, *, project_id:str, artifact_root:str|Path, provider:AIPr
     video_art=commit_file_artifact(con,project_id=project_id,artifact_type="VIDEO_CANDIDATE",source_path=output,artifact_root=artifact_root,slot="VIDEO_CANDIDATE",created_by_run_id=run_id,dependencies=[(script["artifact_id"],script["sha256"]),(subtitle_art["artifact_id"],subtitle_art["sha256"]),(plan_art["artifact_id"],plan_art["sha256"])],metadata={"source_sha256":source["sha256"],"bgm_policy":plan["bgm_policy"],"audio_policy":plan["audio_policy"]})
     record_check(con,project_id,"CHECK_VIDEO_MACHINE",artifact_id=video_art["artifact_id"],artifact_sha256=video_art["sha256"],measurement={"source":info,"output":outinfo,"decode":dec["result"],"frame_count_match":outinfo["frame_count"]==info["frame_count"],"representative_frames":[str(p) for p in output_samples]},result="PASS" if machine_ok else "FAIL")
     sem=provider.semantic_video_qa({"video_path":video_art["path"],"script":script_data,"source_sha256":source["sha256"],"rule_bundle":rule_bundle})
+    if enabled():
+        required=("script_meaning_match","no_unapproved_addition","dish_identity","natural_speed","audio_sync","subtitle_readable")
+        if not all((sem.get("checks") or {}).get(k) is True for k in required): sem["result"]="FAIL"
     record_check(con,project_id,"CHECK_VIDEO_SEMANTIC",artifact_id=video_art["artifact_id"],artifact_sha256=video_art["sha256"],measurement=sem,result=sem.get("result","FAIL"))
     return {"video":video_art,"subtitle":subtitle_art,"alignment":timing_art,"production_plan":plan_art,"machine_qa":"PASS" if machine_ok else "FAIL","semantic_qa":sem.get("result")}
 
