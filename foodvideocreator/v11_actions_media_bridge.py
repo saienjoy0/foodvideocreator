@@ -54,6 +54,10 @@ def publish_ciphertext(root,job):
     raise RuntimeError("MEDIA_BRANCH_UPDATE_CONFLICT")
 
 def run(root,*,sources=None,final_files=None,gemini_request=None,resume_from=None,authorized=False,max_wait=7200):
+    # New jobs use upload-first; existing legacy state remains readable.
+    if not (Path(root)/"bridge_state.json").exists():
+        from .v11_actions_upload_first_bridge import run as run_v3
+        return run_v3(root,sources=sources,final_files=final_files,gemini_request=gemini_request,resume_from=resume_from,authorized=authorized,max_wait=max_wait)
     if not authorized:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
     if os.getenv("FVC_PUBLIC_CIPHERTEXT_ALLOWED")!="1":raise RuntimeError("PUBLIC_CIPHERTEXT_TRANSFER_CONSENT_REQUIRED")
     if sum(bool(x) for x in (sources,final_files,gemini_request,resume_from))!=1:raise ValueError("exactly one media operation required")
