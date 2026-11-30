@@ -37,14 +37,19 @@ def setup(root):
     if not {"eng","jpn","chi_sim","chi_tra"}.issubset(set(langs)):raise RuntimeError("TESSERACT_LANGUAGE_PACKS_REQUIRED")
     from .fonts import find_font_face
     find_font_face()
-    private=root/"runner-private.pem"; public=root/"runner-public.pem"
-    if private.exists()!=public.exists():raise RuntimeError("PARTIAL_KEYPAIR_REQUIRES_RECOVERY")
-    if not private.exists():keygen(private,public)
-    # Preserve the local keypair; provisioning the same secret is idempotent.
-    with private.open("rb") as f:
-        subprocess.run(["gh","secret","set","TIC_V11_TRANSPORT_PRIVATE_KEY","--repo",REPO],stdin=f,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
-    return {"status":"SETUP_COMPLETE","root":str(root),"public_key":str(public),
+    mode=os.getenv("FVC_VOICE_TRANSPORT","ephemeral")
+    if mode not in {"ephemeral","static"}:raise RuntimeError("V11_UNKNOWN_VOICE_TRANSPORT")
+    # Default uses per-run keys; never rotate a repository secret automatically.
+    public=root/"runner-public.pem"
+    if mode=="static":
+        private=root/"runner-private.pem"
+        if private.exists()!=public.exists():raise RuntimeError("PARTIAL_KEYPAIR_REQUIRES_RECOVERY")
+        if not private.exists():keygen(private,public)
+        with private.open("rb") as f:
+            subprocess.run(["gh","secret","set","TIC_V11_TRANSPORT_PRIVATE_KEY","--repo",REPO],stdin=f,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+    return {"status":"SETUP_COMPLETE","root":str(root),"voice_transport":mode,
+            "public_key":str(public) if public.is_file() else None,
             "local_gemini_key_present":bool(os.getenv("GEMINI_API_KEY","").strip())}
 
 def job_paths(root,job):
@@ -68,8 +73,12 @@ def runtime_env(root):
     root=private_root(root)
     if not os.getenv("GEMINI_API_KEY","").strip():raise RuntimeError("GEMINI_API_KEY_REQUIRED_IN_PRIVATE_RUNTIME")
     pub=root/"runner-public.pem"
-    if not pub.is_file():raise RuntimeError("RUN_PRIVATE_RUNTIME_SETUP_FIRST")
-    return dict(os.environ,FVC_REQUIRE_PREPROCESS="1",FVC_TRANSPORT_PUBLIC_KEY=str(pub))
+    mode=os.getenv("FVC_VOICE_TRANSPORT","ephemeral")
+    if mode not in {"ephemeral","static"}:raise RuntimeError("V11_UNKNOWN_VOICE_TRANSPORT")
+    if mode=="static" and not pub.is_file():raise RuntimeError("RUN_PRIVATE_RUNTIME_SETUP_FIRST")
+    env=dict(os.environ,FVC_REQUIRE_PREPROCESS="1",FVC_VOICE_TRANSPORT=mode)
+    if pub.is_file():env["FVC_TRANSPORT_PUBLIC_KEY"]=str(pub)
+    return env
 
 def run_cli(args,checkout,env):
     # CLI stdout can contain private script/evidence; keep it in the private caller.
