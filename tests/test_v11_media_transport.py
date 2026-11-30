@@ -41,3 +41,32 @@ def test_media_output_authentication(tmp_path):
     assert t.open_output(result,job,key)==b"test"
     with pytest.raises(InvalidTag):t.open_output(result,"b"*32,key)
     with pytest.raises(InvalidTag):t.open_output(result,job,b"x"*32)
+
+
+def test_connector_handoff_contains_ciphertext_only(tmp_path,monkeypatch):
+    import hashlib
+    job="e"*32;head="f"*40
+    monkeypatch.setenv("GITHUB_RUN_ID","456")
+    monkeypatch.setenv("GITHUB_SHA",head)
+    sess=init(job,tmp_path/"runner")
+    src=tmp_path/"source.mp4";src.write_bytes(b"synthetic"*100)
+    root=tmp_path/"client"
+    c.prepare([src],sess,job,456,head,root,authorized=True)
+    manifest=c.connector_handoff(root)
+    assert {x["name"] for x in manifest["files"]}=={"part_0000.b64","header.json"}
+    for row in manifest["files"]:
+        raw=Path(row["path"]).read_bytes()
+        if row["format"]=="base64_lines":raw=b"".join(raw.splitlines())
+        assert len(raw)==row["bytes"]
+        assert hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()==row["git_blob_sha"]
+    assert sorted(x.name for x in (root/"handoff").iterdir())==["header.txt","index.json","part_0000.b64.txt"]
+
+def test_adapter_failure_code_is_preserved_without_private_stderr(tmp_path,monkeypatch):
+    import subprocess
+    from foodvideocreator import preprocess_gate as gate
+    p=tmp_path/"source.mp4";p.write_bytes(b"source")
+    def fail(*args,**kw):raise subprocess.CalledProcessError(2,"adapter",stderr="private text\nV11_ADAPTER_BLOCKED:RuntimeError:SOURCE_FRAME_UNCERTAIN\n")
+    monkeypatch.setattr(gate.subprocess,"run",fail)
+    state=gate.run_job([p],tmp_path/"work","analyze","render","inspect")
+    assert state["status"]=="BLOCKED" and state["reason"]=="SOURCE_FRAME_UNCERTAIN"
+    assert "private text" not in json.dumps(state)
