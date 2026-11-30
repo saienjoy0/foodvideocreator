@@ -43,11 +43,13 @@ def keygen(private_path,public_path):
     Path(public_path).write_bytes(key.public_key().public_bytes(
         serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
 
-def seal_request(request,public_pem):
+def seal_request(request,public_pem,*,job=None):
     from .v11_voice_recovery import validate_request
     validate_request(request)
     hashes,serialization,_,padding,AESGCM=crypto()
-    job=secrets.token_hex(16); key=AESGCM.generate_key(bit_length=256)
+    job=secrets.token_hex(16) if job is None else job
+    aad(job,"key")
+    key=AESGCM.generate_key(bit_length=256)
     public=serialization.load_pem_public_key(public_pem)
     sealed=public.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=aad(job,"key")))
     nonce=secrets.token_bytes(12)
