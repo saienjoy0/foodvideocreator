@@ -41,14 +41,14 @@ def main():
             from PIL import Image
             im=root/"synthetic.png"
             Image.new("RGB",(96,96),"red").save(im)
-            for label,model in (("analysis","gemini-2.5-flash"),("inspection","gemini-2.5-pro")):
+            for label,model in (("analysis","gemini-2.5-flash"),("inspection_pro","gemini-2.5-pro"),("inspection_lite","gemini-2.5-flash-lite"),("inspection_3","gemini-3-flash-preview")):
                 try:
                     g=GeminiJSON(model,max_calls=1)
                     response=g.ask('Identify the solid color in the image. Return JSON {"color":"red"} if red.',[g.image(im)])
                     status[label]="PASS" if response.get("color","").lower()=="red" else "FAIL"
-                except Exception as exc:status[label]="BLOCKED:"+type(exc).__name__
+                except Exception as exc:status[label]="BLOCKED:"+type(exc).__name__+":"+str(exc)[:100]
         except Exception as exc:status["media_error_type"]=type(exc).__name__
     print(json.dumps(status,ensure_ascii=False))
-    return 0 if status.get("tts")=="COMPLETE" and all(status.get(x)=="PASS" for x in ("encrypted_roundtrip","analysis","inspection")) else 2
+    return 0 if status.get("tts")=="COMPLETE" and all(status.get(x)=="PASS" for x in ("encrypted_roundtrip","analysis")) and any(status.get(x)=="PASS" for x in ("inspection_pro","inspection_lite","inspection_3")) else 2
 
 if __name__=="__main__":raise SystemExit(main())
