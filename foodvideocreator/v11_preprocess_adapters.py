@@ -16,6 +16,7 @@ from pathlib import Path
 from .preprocess_gate import CHECKS,DETECTORS,probe,sha
 from .v11_frame_tools import frame_stream,timestamps,encode_image,ocr,load_templates,match_logos,box_pixels,clean_video
 from .v11_gemini import GeminiJSON
+from .v11_ocr_align import named_box,align,japanese_translation
 
 KINDS={"subtitle","logo","account_id","title","ui","safety"}
 SCENES={"content","product","outro","black"}
@@ -64,10 +65,10 @@ def _source_frames(client,path):
     for batch in batches(path,size):
         ids=[i for i,_ in batch]
         prompt=("Inspect every actual image, not a sample. Frames are ordered and individually labelled. "
-        "Return JSON {frames:[{id:integer,scene:'content'|'product'|'outro'|'black',subject_box:[left,top,right,bottom],overlays:["
-        "{kind:'subtitle'|'logo'|'account_id'|'title'|'ui'|'safety',box:[left,top,right,bottom] "
+        "Return JSON {frames:[{id:integer,scene:'content'|'product'|'outro'|'black',subject_box:{left:number,top:number,right:number,bottom:number},overlays:["
+        "{kind:'subtitle'|'logo'|'account_id'|'title'|'ui'|'safety',box:{left:number,top:number,right:number,bottom:number} "
         "normalized 0..1000,text:string,translation:string in Japanese,confidence:number}],uncertain:boolean}]}. "
-        "Subject_box is normalized 0..1000 and must enclose all important hands, utensils, ingredients and finished product for this frame. For ambiguous subject return [0,0,1000,1000]. Detect tiny or moving Chinese captions, added titles, platform marks and account IDs over the entire image. "
+        "Subject_box is normalized 0..1000 and must enclose all important hands, utensils, ingredients and finished product for this frame. For ambiguous subject return {left:0,top:0,right:1000,bottom:1000}. Never use arrays for any box. Detect tiny or moving Chinese captions, added titles, platform marks and account IDs over the entire image. "
         "Do not confuse natural writing on ingredients, tools or packaging with added overlays. "
         "Preserve safety warnings by marking safety and translating exactly. Do not invent text or a box. "
         "Scene product means final finished product shown, not an ingredient. Outro means actual advertising/follow/search UI. "
@@ -81,12 +82,18 @@ def _source_frames(client,path):
             r["source_ocr"]=obs["ocr"]
             if r.get("scene") not in SCENES or r.get("uncertain") is not False or not isinstance(r.get("overlays"),list):
                 raise RuntimeError("SOURCE_FRAME_UNCERTAIN")
+            r["subject_box"]=named_box(r["subject_box"])
+            box_pixels(r["subject_box"],img.shape[1],img.shape[0])
             for item in r["overlays"]:
                 if item.get("kind") not in KINDS or not isinstance(item.get("text"),str) or not isinstance(item.get("translation"),str):
                     raise RuntimeError("SOURCE_OVERLAY_INVALID")
                 if not 0<=float(item["confidence"])<=1: raise RuntimeError("SOURCE_CONFIDENCE_INVALID")
+                item["box"]=named_box(item["box"])
                 box_pixels(item["box"],img.shape[1],img.shape[0])
-                if item["kind"] in {"subtitle","title","safety"} and (not item["text"] or not item["translation"]):
+                if item["kind"] in {"subtitle","title","safety","account_id"} and item["text"]:
+                    item["box"],item["bbox_source"]=align(item["text"],obs["ocr"],img.shape[1],img.shape[0],item["box"])
+                    box_pixels(item["box"],img.shape[1],img.shape[0])
+                if item["kind"] in {"subtitle","title","safety"} and (not item["text"] or not japanese_translation(item["translation"])):
                     raise RuntimeError("SCREEN_TEXT_TRANSLATION_MISSING")
         rows.extend(result)
     return rows
@@ -108,8 +115,12 @@ def _audio(client,path,info,work):
           "segments:[{start:number,end:number,original:string,translation:string,language:string,status:'heard'|'unintelligible'}]}. "
           "Times relative to this audio. Distinguish speech from cooking/ambient sounds and music. Transcribe Chinese verbatim "
           "and translate Japanese; do not guess. Mark unintelligible explicitly, never invent words. "
-          "No speech requires an empty segments list. For continuous narration indicate dominant; short conversation is not dominant.")
-        result=client.ask(prompt,[client.part(wav.read_bytes(),"audio/wav")])
+          "No speech requires an empty segments list. For continuous narration indicate dominant; short conversation is not dominant. "
+          "翻訳欄 translation は必ず日本語で書く。英語訳・中国語の原文の繰り返しは禁止。")
+        part=client.part(wav.read_bytes(),"audio/wav")
+        result=client.ask(prompt,[part])
+        if any(x.get("status")=="heard" and not japanese_translation(x.get("translation")) for x in result.get("segments",[]) if isinstance(x,dict)):
+            result=client.ask(prompt+" The previous translation language was invalid. Listen again. Return Japanese translation, not English.",[part])
         if result.get("complete") is not True or any(type(result.get(k)) is not bool for k in ("has_speech","meaningful_sound","chinese_narration_dominant")) or not isinstance(result.get("segments"),list):
             raise RuntimeError("AUDIO_TRANSCRIPT_INCOMPLETE")
         if result["has_speech"] and not result["segments"]: raise RuntimeError("AUDIO_SPEECH_UNTRANSCRIBED")
@@ -118,7 +129,7 @@ def _audio(client,path,info,work):
             a,b=float(x["start"]),float(x["end"])
             if not 0<=a<b<=end-start+.25 or x.get("status") not in {"heard","unintelligible"} or not isinstance(x.get("language"),str):
                 raise RuntimeError("AUDIO_TRANSCRIPT_INVALID")
-            if x["status"]=="heard" and (not x.get("original") or not x.get("translation")):
+            if x["status"]=="heard" and (not x.get("original") or not japanese_translation(x.get("translation"))):
                 raise RuntimeError("AUDIO_TRANSLATION_MISSING")
             speech.append({**x,"start":start+a,"end":min(duration,start+b)})
         windows.append({"start":start,"end":end,"speech":result["has_speech"],"meaningful":result["meaningful_sound"],
