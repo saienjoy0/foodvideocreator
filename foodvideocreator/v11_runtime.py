@@ -103,11 +103,23 @@ def submit(root,job,assets,checkout,sources,*,authorized=False):
     if not (path/"job.db").exists():run_cli(args+["init"],checkout,env)
     return run_cli(args+["preprocess-import","--job-dir",str(path/"preprocess"),"--timeout","7200",*map(str,stored)],checkout,env)
 
-def command(root,job,assets,checkout,text):
+def command(root,job,assets,checkout,text,**kwargs):
     env=runtime_env(root);env["FVC_MEDIA_EDIT_AUTHORIZED"]="1"
     path,args=job_args(root,job,assets,checkout)
     if not (path/"submission.json").is_file():raise RuntimeError("SUBMISSION_REQUIRED")
-    return run_cli(args+["user",text],checkout,env)
+    return run_cli(args+["user",text,"--json",json.dumps(kwargs)],checkout,env)
+
+def resume_job(root,job,assets,checkout):
+    import sqlite3
+    path=job_paths(root,job)
+    state=path/"submission.json"
+    if not state.is_file():raise RuntimeError("SUBMISSION_REQUIRED")
+    if (path/"job.db").is_file():
+        with sqlite3.connect(path/"job.db") as con:
+            exists=con.execute("SELECT 1 FROM assets WHERE project_id=? AND role='MAIN_SOURCE'",(job,)).fetchone()
+        if exists:return command(root,job,assets,checkout,"開始")
+    inputs=[path/"inputs"/x["name"] for x in json.loads(state.read_text())]
+    return submit(root,job,assets,checkout,inputs,authorized=True)
 
 def main(argv=None):
     p=argparse.ArgumentParser()
@@ -120,11 +132,13 @@ def main(argv=None):
     q=s.add_parser("user");q.add_argument("job");q.add_argument("text")
     q=s.add_parser("background");q.add_argument("job");q.add_argument("path")
     q=s.add_parser("status");q.add_argument("job")
+    q=s.add_parser("resume");q.add_argument("job")
     a=p.parse_args(argv)
     if a.op=="setup":result=setup(a.root)
     elif not a.assets:p.error("--assets is required for jobs")
     elif a.op=="submit":result=submit(a.root,a.job,a.assets,a.checkout,a.sources,authorized=a.authorized)
     elif a.op=="user":result=command(a.root,a.job,a.assets,a.checkout,a.text)
+    elif a.op=="resume":result=resume_job(a.root,a.job,a.assets,a.checkout)
     else:
         path,args=job_args(a.root,a.job,a.assets,a.checkout)
         if not (path/"submission.json").is_file():raise RuntimeError("SUBMISSION_REQUIRED")
