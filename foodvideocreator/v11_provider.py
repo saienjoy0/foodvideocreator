@@ -39,6 +39,9 @@ class GeminiAIProvider(AIProvider):
                 "source_preprocess:{burned_in_subtitle:boolean,logo:boolean,ui:boolean,black_frame:boolean,video_corruption:boolean,subtitle_removal_risk:string}}。"
                 "attention_segmentsは0から実尺まで重複や空白なし。静かな作業音も区別。安全用日本語表示を残存中国語字幕と誤認しない。"),[part])
     def research_and_rank(self,payload):
+        from .v11_chat_route import native_enabled,native_ask
+        if native_enabled():
+            return native_ask(_prompt(payload,"ChatGPTのweb調査で実際の出典を確認。根拠のないclaimは出さない。形式 {claims:[{claim_id:string,claim_type:STORY|CONTEXT,claim:string,classification:history|legend|folklore|general_characteristic,evidence_strength:high|medium|low,sources:[{source_id:string,publisher:string,source_title:string,source_type:string,position:supports|contradicts|uncertain,evidence_summary:string,url:string,retrieved_at:string}]}],ranking:[{rank:integer,claim_id:string,point_name:string,why_interesting:string,short_line:string,classification:string}]}. 出典URL・根拠要約・取得日を実際の検索結果から記録。伝承と史実を区別。Google groundingを捏造しない。"),research=True)
         g=_model()
         result=g.ask(_prompt(payload,
           "Google検索で事実確認。各claimの本文を引用根拠に対応させる。見えている事実以外は検索で検証し、"
