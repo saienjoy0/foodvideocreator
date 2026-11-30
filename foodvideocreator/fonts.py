@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import subprocess
 from fontTools.ttLib import TTCollection, TTFont
 
 TARGET_FULL_NAME = "Noto Sans Mono CJK JP Bold"
@@ -20,6 +22,16 @@ def find_font_face(paths: list[str | Path] | None = None, target: str = TARGET_F
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
     ]
+    if paths is None:
+        if os.getenv("FVC_FONT_PATH"): candidates.insert(0,Path(os.environ["FVC_FONT_PATH"]))
+        # macOS and other fontconfig environments; still verify exact full face name.
+        try:
+            result=subprocess.run(["fc-list","--format=%{file}\\n","Noto Sans CJK JP"],capture_output=True,text=True,check=True,timeout=10)
+            candidates.extend(Path(s) for s in result.stdout.splitlines() if s)
+        except (OSError,subprocess.SubprocessError): pass
+        for root in (Path.home()/"Library/Fonts",Path("/Library/Fonts")):
+            candidates.extend(sorted(root.glob("NotoSansCJK*")))
+        candidates=list(dict.fromkeys(candidates))
     for path in candidates:
         if not path.exists(): continue
         if path.suffix.lower() in {".ttc", ".otc"}:

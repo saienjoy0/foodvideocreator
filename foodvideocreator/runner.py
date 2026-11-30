@@ -51,6 +51,10 @@ class PipelineApp:
         self.engine=WorkflowEngine(contract_path); self.ai=ai_provider; self.voice=voice_provider; self.image=image_provider; self.rules_dir=Path(rules_dir); self.assets_dir=Path(assets_dir)
         startup=validate_startup(contract_path=contract_path,rules_dir=self.rules_dir)
         if startup["result"]!="PASS": raise RuntimeError("STARTUP_VALIDATION_FAILED:"+json.dumps(startup,ensure_ascii=False,default=str))
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_flow import apply_contract
+            apply_contract(self.engine)
 
     def _video_seconds(self) -> float:
         art=get_approved(self.con,self.project_id,"ANALYSIS") or get_candidate(self.con,self.project_id,"ANALYSIS")
@@ -87,16 +91,25 @@ class PipelineApp:
         return {"gate_id":gate_id,"presentation_id":pres,"artifact_id":art["artifact_id"],"artifact_sha256":art["sha256"],"gate_name":gate_name}
 
     def execute(self, step_name:str, **kwargs:Any)->dict[str,Any]:
+        from .v11_admission import enabled, require_master
+        if enabled():
+            if self.con.execute("SELECT 1 FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone():
+                raise RuntimeError("V11_OPEN_USER_GATE")
+            main = latest_asset(self.con, self.project_id, "MAIN_SOURCE")
+            if not main: raise RuntimeError("PREPROCESS_MASTER_REQUIRED")
+            master_state=require_master(main["path"], main["metadata"])
         if step_name=="SELECTION_CONFIRM" and "ranks" in kwargs: set_directive(self.con,self.project_id,"RANK_SELECTION",kwargs["ranks"])
         self.engine.ensure_data(self.con,self.project_id,step_name); self.engine.ensure_controls(self.con,self.project_id,step_name); self.engine.ensure_directives(self.con,self.project_id,step_name)
         set_state(self.con,self.project_id,step_name,"RUNNING"); self.con.commit()
-        route=get_directive(self.con,self.project_id,"ROUTE"); rule_bundle=load_rule_bundle(self.rules_dir,step_name,route=route)
+        route=get_directive(self.con,self.project_id,"ROUTE")
+        from .rules import load_v11_bundle
+        rule_bundle=load_v11_bundle(self.assets_dir,step_name,route) if enabled() else load_rule_bundle(self.rules_dir,step_name,route=route)
         if step_name=="VIDEO_ANALYSIS":
             main=latest_asset(self.con,self.project_id,"MAIN_SOURCE")
             if not main: raise RuntimeError("MAIN_SOURCE_REQUIRED")
             requested=Path(kwargs.get("source_path") or main["path"])
             if not requested.exists() or sha256_file(requested)!=main["sha256"]: raise RuntimeError("VIDEO_ANALYSIS_MUST_USE_MAIN_SOURCE")
-            result=run_video_analysis(self.con,project_id=self.project_id,source_path=main["path"],artifact_root=self.artifact_root,provider=self.ai,dish_name=kwargs.get("dish_name"),rule_bundle=rule_bundle)
+            result=run_video_analysis(self.con,project_id=self.project_id,source_path=main["path"],artifact_root=self.artifact_root,provider=self.ai,dish_name=kwargs.get("dish_name"),rule_bundle=rule_bundle,preprocess_evidence=master_state["analysis"] if enabled() else None)
         elif step_name=="RESEARCH_RANKING": result=run_research_ranking(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,rule_bundle=rule_bundle)
         elif step_name=="SELECTION_CONFIRM": result=create_selection_confirm(self.con,project_id=self.project_id,ranks=kwargs["ranks"],artifact_root=self.artifact_root,video_seconds=float(kwargs.get("video_seconds",self._video_seconds())),provider=self.ai,editorial_override=bool(kwargs.get("editorial_override",False)),rule_bundle=rule_bundle)
         elif step_name=="SCRIPT_DRAFT": result=run_script_draft(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,video_seconds=float(kwargs.get("video_seconds",self._video_seconds())),density_override=bool(kwargs.get("density_override",False)),rule_bundle=rule_bundle)
@@ -107,16 +120,26 @@ class PipelineApp:
             from .artifacts import write_json_artifact
             art=write_json_artifact(self.con,project_id=self.project_id,artifact_type="ROUTE_SELECTION",data={"route":route},artifact_root=self.artifact_root,slot="ROUTE_SELECTION",filename="route.json"); result={"artifact":art,"route":route}
         elif step_name=="CTA": result=run_cta(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,video_seconds=float(kwargs.get("video_seconds",self._video_seconds())),cta_none=bool(kwargs.get("cta_none",False)),rule_bundle=rule_bundle)
-        elif step_name=="SCRIPT_FINAL": result=run_script_final(self.con,project_id=self.project_id,artifact_root=self.artifact_root,video_seconds=float(kwargs.get("video_seconds",self._video_seconds())),density_override=bool(kwargs.get("density_override",False)),rule_bundle=rule_bundle)
+        elif step_name=="SCRIPT_FINAL": result=run_script_final(self.con,project_id=self.project_id,artifact_root=self.artifact_root,video_seconds=float(kwargs.get("video_seconds",self._video_seconds())),density_override=bool(kwargs.get("density_override",False)),rule_bundle=rule_bundle,provider=self.ai)
         elif step_name=="PRODUCTION": result=run_production(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,voice_provider=self.voice,rule_bundle=rule_bundle,assets_dir=self.assets_dir)
         elif step_name=="IMPORT_EXISTING_VIDEO": result=import_existing_video(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,rule_bundle=rule_bundle)
         elif step_name in {"PUBLISHING_A","PUBLISHING_B"}: result=run_publishing(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,route=step_name[-1],rule_bundle=rule_bundle)
         elif step_name=="BASE_COPY": result=run_base_copy(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,product_info=kwargs.get("product_info",{}),rule_bundle=rule_bundle)
         elif step_name=="BASE_IMAGES": result=run_base_images(self.con,project_id=self.project_id,artifact_root=self.artifact_root)
-        elif step_name=="THUMBNAIL_BG": result=run_thumbnail_bg(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,image_provider=self.image,force_mode=kwargs.get("force_mode"),rule_bundle=rule_bundle)
-        elif step_name=="THUMBNAIL_TEXT": result=run_thumbnail_text(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,copy_lines=kwargs.get("copy_lines"),rule_bundle=rule_bundle)
+        elif step_name=="THUMBNAIL_BG": result=run_thumbnail_bg(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,image_provider=self.image,force_mode=kwargs.get("force_mode"),assets_dir=self.assets_dir,rule_bundle=rule_bundle)
+        elif step_name=="THUMBNAIL_TEXT": result=run_thumbnail_text(self.con,project_id=self.project_id,artifact_root=self.artifact_root,provider=self.ai,copy_lines=kwargs.get("copy_lines"),assets_dir=self.assets_dir,rule_bundle=rule_bundle)
         elif step_name=="FINAL": result=run_final(self.con,project_id=self.project_id,artifact_root=self.artifact_root,rule_bundle=rule_bundle)
         else: raise KeyError(step_name)
+        if enabled():
+            from .v11_flow import INTERNAL, internal_accept
+            if step_name in INTERNAL:
+                failed=self._blocking_check_failures(step_name)
+                if failed:
+                    set_state(self.con,self.project_id,step_name,"BLOCKED"); self.con.commit()
+                    return {"step":step_name,"result":result,"gate":None,"blocked_checks":failed,"next_step":None}
+                internal_accept(self,step_name,GATE_SLOT[step_name])
+                set_state(self.con,self.project_id,step_name,"COMPLETE"); self.con.commit()
+                return {"step":step_name,"result":result,"gate":None,"internal_qa":True}
         if self.engine.step(step_name).get("opens_gate"):
             gate=self._open_step_gate(step_name)
             if gate and gate.get("blocked_checks"): set_state(self.con,self.project_id,step_name,"BLOCKED")
@@ -130,11 +153,23 @@ class PipelineApp:
     def approve_open_gate(self, *, decision:str="APPROVE") -> dict[str,Any]:
         row=self.con.execute("SELECT * FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
         if not row: raise RuntimeError("NO_OPEN_GATE")
+        from .v11_admission import enabled
+        if enabled():
+            from .artifacts import artifact_is_fresh
+            step=self._step_for_gate_stage(row["stage"])
+            if not artifact_is_fresh(self.con,row["artifact_id"]):
+                raise RuntimeError("V11_APPROVAL_BYTES_CHANGED")
+            current=get_candidate(self.con,self.project_id,GATE_SLOT[step])
+            if not current or current["artifact_id"]!=row["artifact_id"] or self._blocking_check_failures(step):
+                raise RuntimeError("V11_APPROVAL_QA_STALE")
         decide_gate(self.con,project_id=self.project_id,gate_id=row["gate_id"],presentation_id=row["presentation_id"],artifact_sha256=row["artifact_sha256"],decision=decision)
         side_effect=None
         if decision=="APPROVE" and row["stage"]=="SCRIPT_FINAL_APPROVAL":
             lock=create_script_lock(self.con,project_id=self.project_id,artifact_root=self.artifact_root)
             self.con.execute("UPDATE artifact_slots SET current_approved_id=current_candidate_id,change_pending=0 WHERE project_id=? AND slot='SCRIPT_LOCK'",(self.project_id,)); self.con.commit(); side_effect=lock
+        if enabled():
+            set_state(self.con,self.project_id,step,"COMPLETE" if decision=="APPROVE" else "REVISION_REQUESTED")
+            self.con.commit()
         return {"gate_id":row["gate_id"],"stage":row["stage"],"decision":decision,"side_effect":side_effect}
 
     def confirm_dish_identity(self, dish_name:str) -> dict[str,Any]:
@@ -149,9 +184,27 @@ class PipelineApp:
         for check_type in ("CHECK_ATTENTION_SEGMENTS","CHECK_VIDEO_ANALYSIS_COMPLETE"):
             prev=self.con.execute("SELECT result,measurement_json FROM checks WHERE project_id=? AND check_type=? AND artifact_id=? ORDER BY check_id DESC LIMIT 1",(self.project_id,check_type,old["artifact_id"])).fetchone()
             if prev: record_check(self.con,self.project_id,check_type,artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement=json.loads(prev["measurement_json"]),result=prev["result"])
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_flow import internal_accept,drive
+            internal_accept(self,"VIDEO_ANALYSIS","ANALYSIS")
+            set_state(self.con,self.project_id,"VIDEO_ANALYSIS","COMPLETE"); self.con.commit()
+            return {"artifact":art,"next":drive(self,"RESEARCH_RANKING")}
         gate=self._open_step_gate("VIDEO_ANALYSIS"); return {"artifact":art,"gate":gate}
 
     def _resolve_audio_policy_if_possible(self) -> str | None:
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_audio import source_audio_policy
+            src=latest_asset(self.con,self.project_id,"MAIN_SOURCE")
+            if not src: return None
+            p=source_audio_policy(src["path"])
+            policy="V11_KEEP_AND_NARRATE" if p["audible"] else "V11_REMOVE_AND_NARRATE"
+            if get_directive(self.con,self.project_id,"AUDIO_POLICY")!=policy:
+                set_directive(self.con,self.project_id,"AUDIO_POLICY",policy)
+            if p["audible"] and get_directive(self.con,self.project_id,"BGM_POLICY")!="NONE":
+                set_directive(self.con,self.project_id,"BGM_POLICY","NONE")
+            return policy
         existing=get_directive(self.con,self.project_id,"AUDIO_POLICY")
         if existing is not None: return existing
         analysis=get_approved(self.con,self.project_id,"ANALYSIS") or get_candidate(self.con,self.project_id,"ANALYSIS")
@@ -168,21 +221,38 @@ class PipelineApp:
         raise RuntimeError(f"UNKNOWN_GATE_STAGE:{stage}")
 
     def _execute_next_after(self, step_name:str, **kwargs:Any) -> dict[str,Any]:
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_flow import drive,next_step
+            return drive(self,next_step(self,step_name),**kwargs)
         next_step=self.engine.step(step_name).get("next_step")
         if next_step in {None,"END"}: return {"status":"END"}
         if next_step=="ROUTE_DEPENDENT": next_step=self.engine.resolve_route_dependent(self.con,self.project_id)
         if next_step=="ROUTE_SELECTION": return {"status":"WAITING_ROUTE","prompt":"A / B を指定してください。"}
         if next_step=="SELECTION_CONFIRM" and get_directive(self.con,self.project_id,"RANK_SELECTION") is None: return {"status":"WAITING_RANK_SELECTION","prompt":"何位を使いますか？"}
         if next_step=="PRODUCTION":
+            from .v11_admission import enabled
+            if enabled():
+                policy=self._resolve_audio_policy_if_possible()
+                if policy is None: return {"status":"MAIN_SOURCE_REQUIRED"}
+                if policy=="V11_REMOVE_AND_NARRATE" and get_directive(self.con,self.project_id,"BGM_POLICY") not in {"FIXED","HOW_TO_COOK","WAKUWAKU"}:
+                    return {"status":"WAITING_BGM","prompt":"BGMは ②fixed_bgm ③How_to_Cook ④わくわくクッキングタイム的なBGM のどれにしますか？"}
             if get_directive(self.con,self.project_id,"BGM_POLICY") is None: return {"status":"WAITING_BGM","prompt":"BGMは ①なし ②fixed_bgm ③ASMR のどれにしますか？"}
             if self._resolve_audio_policy_if_possible() is None and get_directive(self.con,self.project_id,"AUDIO_POLICY") is None: return {"status":"WAITING_AUDIO_POLICY","prompt":"元音声の扱いを指定してください。"}
         return self.execute(next_step,**kwargs)
 
     def handle_user_command(self, text:str, **kwargs:Any) -> dict[str,Any]:
         cmd=parse_command(text); intent=cmd["intent"]
+        from .v11_admission import enabled
+        if enabled():
+            choices={"2":"FIXED","②":"FIXED","fixed_bgm":"FIXED","3":"HOW_TO_COOK","③":"HOW_TO_COOK","How_to_Cook":"HOW_TO_COOK","4":"WAKUWAKU","④":"WAKUWAKU","わくわくクッキングタイム的なBGM":"WAKUWAKU"}
+            if text.strip() in choices and get_approved(self.con,self.project_id,"SCRIPT_FINAL") and self._resolve_audio_policy_if_possible()=="V11_REMOVE_AND_NARRATE":
+                cmd={"intent":"BGM","value":choices[text.strip()]}; intent="BGM"
         if intent=="APPROVE":
             row=self.con.execute("SELECT * FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
             if not row: raise RuntimeError("NO_OPEN_GATE")
+            expected_gate=kwargs.pop("expected_gate_id",None);expected_sha=kwargs.pop("expected_artifact_sha",None)
+            if (expected_gate is not None and expected_gate!=row["gate_id"]) or (expected_sha is not None and expected_sha!=row["artifact_sha256"]):raise RuntimeError("V11_DISPLAYED_GATE_CHANGED")
             source_step=self._step_for_gate_stage(row["stage"]); decision=self.approve_open_gate(decision="APPROVE")
             return {"command":cmd,"decision":decision,"next":self._execute_next_after(source_step,**kwargs)}
         if intent=="EDITORIAL_OVERRIDE":
@@ -191,10 +261,22 @@ class PipelineApp:
             return {"command":cmd,"next":self.execute("SELECTION_CONFIRM",ranks=list(ranks),editorial_override=True,**kwargs)}
         if intent=="RANK_SELECTION": return {"command":cmd,"next":self.execute("SELECTION_CONFIRM",ranks=cmd["ranks"],**kwargs)}
         if intent=="ROUTE":
+            if enabled() and not get_candidate(self.con,self.project_id,"TIPS_SCRIPT"):
+                set_directive(self.con,self.project_id,"ROUTE",cmd["route"])
+                return {"command":cmd,"status":"ROUTE_SAVED"}
             self.execute("ROUTE_SELECTION",route=cmd["route"]); return {"command":cmd,"next":self.execute("CTA",cta_none=bool(cmd.get("cta_none")),**kwargs)}
         if intent=="BGM":
+            if enabled():
+                policy=self._resolve_audio_policy_if_possible()
+                if policy=="V11_KEEP_AND_NARRATE" and cmd["value"]!="NONE":
+                    return {"command":cmd,"status":"BGM_FORBIDDEN_AUDIBLE_SOURCE"}
+                if policy=="V11_REMOVE_AND_NARRATE" and cmd["value"] not in {"FIXED","HOW_TO_COOK","WAKUWAKU"}:
+                    return {"command":cmd,"status":"WAITING_BGM","prompt":"②fixed_bgm ③How_to_Cook ④わくわくクッキングタイム的なBGM"}
             set_directive(self.con,self.project_id,"BGM_POLICY",cmd["value"])
             if self._resolve_audio_policy_if_possible() is None and get_directive(self.con,self.project_id,"AUDIO_POLICY") is None: return {"command":cmd,"status":"WAITING_AUDIO_POLICY"}
+            if enabled():
+                from .v11_flow import drive
+                return {"command":cmd,"next":drive(self,"PRODUCTION",**kwargs)}
             return {"command":cmd,"next":self.execute("PRODUCTION",**kwargs)}
         if intent=="PUBLISHING": return {"command":cmd,"next":self.execute(self.engine.resolve_route_dependent(self.con,self.project_id),**kwargs)}
         if intent=="BASE_COPY": return {"command":cmd,"next":self.execute("BASE_COPY",**kwargs)}
@@ -218,6 +300,14 @@ class PipelineApp:
         if intent=="START_OR_NEXT":
             open_gate_row=self.con.execute("SELECT gate_id,stage FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
             if open_gate_row: return {"command":cmd,"status":"WAITING_APPROVAL","gate":dict(open_gate_row)}
+            if enabled():
+                from .v11_flow import drive,next_step
+                st=get_state(self.con,self.project_id)
+                stage=st["stage"]
+                if stage in self.engine.contract["steps"]:
+                    start=next_step(self,stage) if st["substate"]=="COMPLETE" else stage
+                else: start="VIDEO_ANALYSIS"
+                return {"command":cmd,"next":drive(self,start,**kwargs)}
             analysis=get_candidate(self.con,self.project_id,"ANALYSIS")
             if not analysis:
                 src=latest_asset(self.con,self.project_id,"MAIN_SOURCE")

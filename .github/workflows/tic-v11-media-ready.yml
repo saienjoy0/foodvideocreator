@@ -1,0 +1,43 @@
+name: TIC v11 media ready
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  media:
+    if: ${{ false }} # Retired: never derive a transport wrapping key from the Gemini credential.
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-chi-tra fonts-noto-cjk
+          python -m pip install -q '.[v11]'
+      - name: Process committed media
+        id: ready
+        run: |
+          set -euo pipefail
+          mapfile -t f < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- v11_media_ready/)
+          [[ "${#f[@]}" == 1 && "${f[0]}" =~ ^v11_media_ready/[a-f0-9]{32}\.json$ ]]
+          job="$(basename "${f[0]}" .json)"
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+          umask 077
+          python -m foodvideocreator.v11_media_two_phase process "$job" "$RUNNER_TEMP/tic-ready" "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-media-result-${{ steps.ready.outputs.job }}
+          path: ${{ runner.temp }}/tic-ready/result.enc
+          retention-days: 7
+          if-no-files-found: warn

@@ -1,0 +1,25 @@
+name: TIC v11 remote media live smoke
+on:
+  push:
+    branches: [tic-preprocess-qa-20261130]
+    paths: ['.github/workflows/tic-v11-media-smoke.yml', 'foodvideocreator/v11_media_smoke.py']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg espeak-ng tesseract-ocr tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-chi-tra fonts-noto-cjk
+          python -m pip install -q '.[v11]'
+      - run: python -m foodvideocreator.v11_media_smoke

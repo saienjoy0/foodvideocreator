@@ -37,3 +37,20 @@ def load_rule_bundle(rules_dir:str|Path, step:str, route:str|None=None)->dict[st
     text="".join(parts)
     sha=hashlib.sha256(text.encode("utf-8")).hexdigest()
     return {"step":step,"route":route,"files":paths,"text":text,"sha256":sha}
+
+
+def load_v11_bundle(assets_dir,step,route=None):
+    root=Path(assets_dir)
+    files=["09_QA.txt","production_config.json"]
+    if step in {"VIDEO_ANALYSIS","RESEARCH_RANKING","SELECTION_CONFIRM","SCRIPT_DRAFT","TIPS","CTA","SCRIPT_FINAL"}:
+        files+=["01_人気グルメShorts分析.txt","02_CONTENT.txt"]
+        if step=="VIDEO_ANALYSIS": files+=["00_元動画自動前処理.txt"]
+    elif step=="PRODUCTION": files+=["03_VOICE.txt","04_VIDEO.txt"]
+    elif step in {"THUMBNAIL_BG","THUMBNAIL_TEXT","FINAL"}: files+=["05_THUMBNAIL.txt","04_VIDEO.txt"]
+    elif step=="PUBLISHING_A": files+=["06A_公開文_通常.txt"]
+    elif step=="PUBLISHING_B": files+=["06B_公開文_BASE.txt"]
+    elif step=="BASE_COPY": files+=["07B_BASE商品名説明.txt"]
+    elif step=="BASE_IMAGES": files+=["08B_BASE商品画像.txt"]
+    paths=[root/f for f in files]
+    body="\n".join("===== "+p.name+" =====\n"+p.read_text(encoding="utf-8") for p in paths)
+    return {"step":step,"route":route,"files":[str(p) for p in paths],"text":body,"sha256":hashlib.sha256(body.encode()).hexdigest()}

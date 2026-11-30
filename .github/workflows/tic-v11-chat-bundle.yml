@@ -1,0 +1,31 @@
+name: TIC v11 chat runtime bundle
+on:
+  push:
+    branches: [tic-preprocess-qa-20261130]
+    paths: ['.github/workflows/tic-v11-chat-bundle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Archive code and workflow rules only
+        run: |
+          set -euo pipefail
+          git archive --format=zip --output="$RUNNER_TEMP/tic-v11-code.zip" HEAD foodvideocreator workflow rules/v4 examples/gemini_voice_command.py pyproject.toml docs/TIC_V11_RUNBOOK.md
+          sha256sum "$RUNNER_TEMP/tic-v11-code.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tic-v11-chat-code
+          path: ${{ runner.temp }}/tic-v11-code.zip
+          if-no-files-found: error
+          retention-days: 7
+
+# Bundle revision: remote media and transcript-specific recovery.
+
+# Phase 2: upload-first media transport and regression tests.

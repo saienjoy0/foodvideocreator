@@ -7,7 +7,7 @@ from typing import Any
 from ..artifacts import project_artifact_root, commit_file_artifact, get_approved, get_candidate
 from ..checks import record_check, latest_check_passes
 from ..fonts import TARGET_FULL_NAME
-from ..media import append_thumbnail, verify_decode, compare_video_body, audio_content_md5
+from ..media import prepend_thumbnail, append_thumbnail, verify_decode, compare_video_body, audio_content_md5
 
 
 def _require_thumbnail_evidence(con, project_id: str, bg: dict, thumb: dict) -> dict[str, Any]:
@@ -45,14 +45,27 @@ def run_final(con, *, project_id:str, artifact_root:str|Path, run_id:str|None=No
     if not video or not bg or not thumb: raise RuntimeError("FINAL_APPROVALS_REQUIRED")
     evidence=_require_thumbnail_evidence(con,project_id,bg,thumb)
     work=project_artifact_root(artifact_root,project_id)/".work"; out=work/"final_video.mp4"
-    result=append_thumbnail(video["path"],thumb["path"],out)
+    from ..v11_admission import enabled, require_master, require_final
+    result=(prepend_thumbnail if enabled() else append_thumbnail)(video["path"],thumb["path"],out)
+    if enabled():
+        from ..assets import latest_asset
+        main=latest_asset(con,project_id,"MAIN_SOURCE")
+        if not main: raise RuntimeError("PREPROCESS_MASTER_REQUIRED")
+        state=require_master(main["path"],main["metadata"])
+        script=get_approved(con,project_id,"SCRIPT_FINAL")
+        alignment=get_candidate(con,project_id,"ALIGNMENT")
+        if not script or not alignment: raise RuntimeError("V11_FINAL_TEXT_EVIDENCE_REQUIRED")
+        final_report=require_final(out,state,approved_video_sha=video["sha256"],approved_thumbnail_sha=thumb["sha256"],
+                      approved_video_path=video["path"],approved_thumbnail_path=thumb["path"],
+                      approved_text={"script":json.loads(Path(script["path"]).read_text()),"alignment":json.loads(Path(alignment["path"]).read_text()),"thumbnail":evidence["manifest"]})
+        (work/"final_independent_inspection.json").write_text(json.dumps(final_report,ensure_ascii=False),encoding="utf-8")
     art=commit_file_artifact(
         con,project_id=project_id,artifact_type="FINAL_VIDEO",source_path=out,artifact_root=artifact_root,slot="FINAL_VIDEO",created_by_run_id=run_id,
         dependencies=[(video["artifact_id"],video["sha256"]),(thumb["artifact_id"],thumb["sha256"])],
         metadata={"thumbnail_frames":result["thumbnail_frames"],"thumbnail_sha256":thumb["sha256"],"source_video_sha256":video["sha256"],"thumbnail_manifest_artifact_id":evidence["manifest_artifact_id"],"mode":result["mode"]}
     )
     decode=verify_decode(art["path"])
-    body=compare_video_body(video["path"],art["path"],work/"final_body_compare",black_tail_start=result.get("black_tail_start"))
+    body=result["body_compare"] if enabled() else compare_video_body(video["path"],art["path"],work/"final_body_compare",black_tail_start=result.get("black_tail_start"))
     src_audio_md5=audio_content_md5(video["path"]); final_audio_md5=audio_content_md5(art["path"])
     audio_match=src_audio_md5==final_audio_md5
     record_check(con,project_id,"CHECK_FINAL_SHA",artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement={"used_thumbnail_sha256":thumb["sha256"],"approved_thumbnail_sha256":thumb["sha256"],"manifest_sha256":evidence["manifest"].get("thumbnail_sha256")},result="PASS")

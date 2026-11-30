@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Iterable, Any
+from .v11_config import subtitle_anchor_ratio
 
 
 def ass_time(seconds: float) -> str:
@@ -36,7 +37,7 @@ def layout_subtitle_cue(text: str, *, width: int, height: int) -> dict[str, Any]
 
 
 def build_ass(cues: Iterable[dict], output: str | Path, *, width: int, height: int, font_name: str = "Noto Sans CJK JP", color: str = "&H0000B3FF") -> Path:
-    output = Path(output); output.parent.mkdir(parents=True, exist_ok=True); base=max(18,round(height*.055)); base_outline=max(2,round(base*.09)); margin_v = round(height * (1 - .833))
+    output = Path(output); output.parent.mkdir(parents=True, exist_ok=True); base=max(18,round(height*.055)); base_outline=max(2,round(base*.09)); margin_v = round(height * (1 - subtitle_anchor_ratio()))
     header = f"""[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: Default,{font_name},{base},{color},{color},&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,{base_outline},0,2,{round(width*.1)},{round(width*.1)},{margin_v},1\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n"""
     rows=[header]
     for cue in cues:
@@ -80,7 +81,7 @@ def render_design_previews(frame_paths: list[str | Path], cues: list[dict], outp
     from PIL import Image, ImageDraw, ImageFont
     output_dir=Path(output_dir); output_dir.mkdir(parents=True,exist_ok=True)
     if not frame_paths or not cues: return {"result":"FAIL","reason":"frames_or_cues_missing","previews":[]}
-    font_path,index=_subtitle_font_face(); safe_x=(round(width*.1),round(width*.9)); safe_y=(round(height*.62),round(height*.88)); anchor_y=round(height*.833); longest=max(cues,key=lambda c:len(c.get("text",""))); selections=[longest,longest,cues[len(cues)//2]]; labels=["longest","two_line","complex_background"]; records=[]; overall=True
+    font_path,index=_subtitle_font_face(); safe_x=(round(width*.1),round(width*.9)); safe_y=(round(height*.62),round(height*.88)); anchor_y=round(height*subtitle_anchor_ratio()); longest=max(cues,key=lambda c:len(c.get("text",""))); selections=[longest,longest,cues[len(cues)//2]]; labels=["longest","two_line","complex_background"]; records=[]; overall=True
     for idx,(cue,label) in enumerate(zip(selections,labels)):
         frame=Image.open(frame_paths[min(idx,len(frame_paths)-1)]).convert("RGB").resize((width,height)); d=ImageDraw.Draw(frame); text=str(cue.get("text","")); layout=layout_subtitle_cue(text,width=width,height=height)
         if layout["result"]!="PASS": records.append({"label":label,"result":"FAIL","layout":layout}); overall=False; continue

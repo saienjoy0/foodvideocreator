@@ -1,0 +1,41 @@
+name: TIC v11 media bootstrap
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  media:
+    if: ${{ false }} # Retired: never derive a transport wrapping key from the Gemini credential.
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'cryptography>=44,<48'
+      - name: Bootstrap
+        id: boot
+        run: |
+          set -euo pipefail
+          mapfile -t f < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- v11_media_bootstrap/)
+          [[ "${#f[@]}" == 1 && "${f[0]}" =~ ^v11_media_bootstrap/[a-f0-9]{32}\.json$ ]]
+          job="$(basename "${f[0]}" .json)"
+          python -c 'import json,sys; assert json.load(open(sys.argv[1]))=={"version":2,"job":sys.argv[2]}' "${f[0]}" "$job"
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+          umask 077
+          python -m foodvideocreator.v11_media_two_phase init "$job" "$RUNNER_TEMP/tic-bootstrap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tic-media-bootstrap-${{ steps.boot.outputs.job }}
+          path: |
+            ${{ runner.temp }}/tic-bootstrap/session.json
+            ${{ runner.temp }}/tic-bootstrap/private.enc
+          retention-days: 7
+          if-no-files-found: error

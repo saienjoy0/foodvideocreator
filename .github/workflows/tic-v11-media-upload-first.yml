@@ -1,0 +1,54 @@
+name: TIC v11 upload-first media
+on:
+  push:
+    branches: [tic-preprocess-qa-20261130]
+    paths: ['v11_media_v3_ready/*.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-chi-tra fonts-noto-cjk
+          python -m pip install -q '.[v11]'
+      - name: Verify complete encrypted transfer and issue ephemeral key
+        id: session
+        run: |
+          set -euo pipefail
+          mapfile -t f < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" -- v11_media_v3_ready/)
+          [[ "${#f[@]}" == 1 && "${f[0]}" =~ ^v11_media_v3_ready/[a-f0-9]{32}\.json$ ]]
+          job="$(basename "${f[0]}" .json)"
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+          umask 077
+          python -m foodvideocreator.v11_media_upload_worker init "$job" "$RUNNER_TEMP/tic-v3" "$GITHUB_WORKSPACE" "${f[0]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tic-v3-public-${{ steps.session.outputs.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tic-v3/session.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Decrypt and process
+        run: |
+          umask 077
+          python -m foodvideocreator.v11_media_upload_worker run "${{ steps.session.outputs.job }}" "$RUNNER_TEMP/tic-v3" "$GITHUB_WORKSPACE" "v11_media_v3_ready/${{ steps.session.outputs.job }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-v3-result-${{ steps.session.outputs.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tic-v3/result.enc
+          retention-days: 7
+          if-no-files-found: warn

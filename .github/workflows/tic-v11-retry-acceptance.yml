@@ -1,0 +1,48 @@
+name: TIC v11 retry acceptance
+on:
+  push:
+    branches: [tic-preprocess-qa-20261130]
+    paths: ['.github/workflows/tic-v11-retry-acceptance.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  synthetic_retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      JOB: 56a4e3eb1b9849efafe4c2ec6c703b93
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Inject one failure before private processing
+        if: ${{ github.run_attempt == 1 }}
+        run: |
+          echo SYNTHETIC_RETRY_EXPECTED_FAILURE
+          exit 1
+      - run: python -m pip install -q '.[v11]'
+      - name: Reuse the previously verified synthetic ciphertext
+        run: |
+          umask 077
+          python -m foodvideocreator.v11_media_upload_worker init "$JOB" "$RUNNER_TEMP/tic-retry" "$GITHUB_WORKSPACE" "v11_media_v3_ready/$JOB.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tic-v3-public-${{ env.JOB }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tic-retry/session.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Rewrap and decrypt identical payload
+        run: |
+          umask 077
+          python -m foodvideocreator.v11_media_upload_worker run "$JOB" "$RUNNER_TEMP/tic-retry" "$GITHUB_WORKSPACE" "v11_media_v3_ready/$JOB.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tic-v3-result-${{ env.JOB }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tic-retry/result.enc
+          retention-days: 7
+          if-no-files-found: error

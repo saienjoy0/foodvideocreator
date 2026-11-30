@@ -16,6 +16,8 @@ def import_asset(con: sqlite3.Connection, *, project_id: str, role: str, path: s
     sha=sha256_file(p); aid=f"asset_{uuid.uuid4().hex[:12]}"
     old=None
     if role=="MAIN_SOURCE":
+        from .v11_admission import require_master
+        require_master(p, metadata)
         row=con.execute("SELECT main_source_sha256 FROM projects WHERE project_id=?",(project_id,)).fetchone()
         old=row[0] if row else None
         # Reject before inserting anything. A different MAIN_SOURCE is a new job,
