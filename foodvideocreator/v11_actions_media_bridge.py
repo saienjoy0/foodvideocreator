@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from .v11_actions_bridge import api,gh,REPO,BRANCH
 from .v11_actions_ephemeral_bridge import put_exact,artifact,download,save
-from .v11_media_client import prepare,prepare_final,prepare_rpc,restore
+from .v11_media_client import prepare,prepare_final,prepare_rpc,prepare_resume,restore
 from .preprocess_gate import sha
 
 WORKFLOW="tic-v11-encrypted-media.yml"
@@ -53,14 +53,14 @@ def publish_ciphertext(root,job):
             time.sleep(2)
     raise RuntimeError("MEDIA_BRANCH_UPDATE_CONFLICT")
 
-def run(root,*,sources=None,final_files=None,gemini_request=None,authorized=False,max_wait=7200):
+def run(root,*,sources=None,final_files=None,gemini_request=None,resume_from=None,authorized=False,max_wait=7200):
     if not authorized:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
     if os.getenv("FVC_PUBLIC_CIPHERTEXT_ALLOWED")!="1":raise RuntimeError("PUBLIC_CIPHERTEXT_TRANSFER_CONSENT_REQUIRED")
-    if sum(bool(x) for x in (sources,final_files,gemini_request))!=1:raise ValueError("exactly one media operation required")
+    if sum(bool(x) for x in (sources,final_files,gemini_request,resume_from))!=1:raise ValueError("exactly one media operation required")
     if not 0<max_wait<=10800:raise ValueError("invalid wait budget")
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True,mode=0o700)
-    operation="stage00" if sources else "final_qa" if final_files else "gemini_json"
-    inputs=[Path(x).resolve() for x in (sources or final_files or [gemini_request])]
+    operation="stage00" if sources else "stage00_resume" if resume_from else "final_qa" if final_files else "gemini_json"
+    inputs=[Path(x).resolve() for x in (sources or final_files or ([resume_from[0],Path(resume_from[1])/"client.json"] if resume_from else [gemini_request]))]
     identity={"operation":operation,"inputs":[{"path":str(x),"sha256":sha(x)} for x in inputs]}
     state_file=root/"bridge_state.json"
     state=json.loads(state_file.read_text()) if state_file.is_file() else {"identity":identity,"job":secrets.token_hex(16),"commit":None,"run_id":None,"published":False}
@@ -92,6 +92,7 @@ def run(root,*,sources=None,final_files=None,gemini_request=None,authorized=Fals
             session=download(rid,name,root/"public","session.json")
             if not (root/"header.json").is_file():
                 if sources:prepare(inputs,session,job,rid,state["commit"],root,authorized=True)
+                elif resume_from:prepare_resume(*resume_from,session,job,rid,state["commit"],root,authorized=True)
                 elif final_files:prepare_final(*inputs,session,job,rid,state["commit"],root,authorized=True)
                 else:prepare_rpc(inputs[0],session,job,rid,state["commit"],root,authorized=True)
             publish_ciphertext(root,job)
