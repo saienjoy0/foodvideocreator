@@ -41,18 +41,42 @@ def require_final(path, master_state, *, approved_video_sha, approved_thumbnail_
     if not enabled():
         return None
     cmd = os.getenv("FVC_FINAL_INSPECT")
-    if not cmd or cmd == os.getenv("FVC_PREPROCESS_RENDER"):
+    spool=os.getenv("FVC_GEMINI_REMOTE_SPOOL","").strip()
+    if not spool and (not cmd or cmd == os.getenv("FVC_PREPROCESS_RENDER")):
         raise RuntimeError("FINAL_INDEPENDENT_INSPECTOR_REQUIRED")
     p = Path(path).resolve()
     digest = sha(p)
     info = probe(p)
-    report = call(cmd, {"phase":"final", "video":str(p), "sha256":digest, "media":info,
-                        "master_sha256":master_state["master_sha256"],
-                        "approved_video_sha256":approved_video_sha,
-                        "approved_thumbnail_sha256":approved_thumbnail_sha,
-                        "analysis":master_state["analysis"],"approved_video_path":str(approved_video_path) if approved_video_path else None,
-                        "approved_thumbnail_path":str(approved_thumbnail_path) if approved_thumbnail_path else None,
-                        "approved_text":approved_text}, 1800)
+    payload={"phase":"final", "video":str(p), "sha256":digest, "media":info,
+             "master_sha256":master_state["master_sha256"],
+             "approved_video_sha256":approved_video_sha,
+             "approved_thumbnail_sha256":approved_thumbnail_sha,
+             "analysis":master_state["analysis"],"approved_video_path":str(approved_video_path) if approved_video_path else None,
+             "approved_thumbnail_path":str(approved_thumbnail_path) if approved_thumbnail_path else None,
+             "approved_text":approved_text}
+    if spool:
+        from .v11_remote_gemini import canonical
+        import hashlib
+        from .v11_voice_transport import write_private
+        identity=hashlib.sha256(canonical(payload)).hexdigest()
+        folder=Path(spool).resolve()/("final_"+identity)
+        folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+        request=folder/"payload.json"
+        if request.exists():
+            if request.read_bytes()!=canonical(payload):raise RuntimeError("REMOTE_FINAL_REQUEST_CHANGED")
+        else:write_private(request,canonical(payload))
+        session=folder/"session";encrypted=session/"download_result/result.enc"
+        if encrypted.is_file():
+            from .v11_media_client import restore
+            restored=restore(encrypted,session)
+        elif os.getenv("FVC_GEMINI_REMOTE_GH")=="1":
+            from .v11_actions_media_bridge import run
+            restored=run(session,final_files=[p,approved_video_path,approved_thumbnail_path,request],authorized=True)
+        else:raise RuntimeError("V11_REMOTE_FINAL_QA_PENDING:"+identity)
+        if restored["status"]!="PASS":raise RuntimeError("FINAL_INDEPENDENT_INSPECTION_FAILED")
+        report=json.loads(Path(restored["report_path"]).read_text())
+    else:
+        report = call(cmd,payload,1800)
     expected = {"sha256":digest, "master_sha256":master_state["master_sha256"],
                 "approved_video_sha256":approved_video_sha, "approved_thumbnail_sha256":approved_thumbnail_sha}
     if any(report.get(k) != v for k,v in expected.items()) or sha(p) != digest:
