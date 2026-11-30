@@ -1,0 +1,144 @@
+name: TIC lifehack 08G model fallback 2
+on:
+  push:
+    branches: [tic-lifehack-08g-recovery-20261130]
+    paths: ['.github/workflows/tic-lifehack-08g-fallback2-20261130.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: tic-lifehack-08g-recovery-20261130
+  cancel-in-progress: false
+jobs:
+  synthesize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEYS: |
+        ${{ secrets.GEMINI_API_KEY }}
+        ${{ secrets.GEMINI_API_KEY_1 }}
+        ${{ secrets.GEMINI_API_KEY_2 }}
+        ${{ secrets.GEMINI_API_KEY_3 }}
+        ${{ secrets.GEMINI_API_KEY_4 }}
+        ${{ secrets.GEMINI_API_KEY_5 }}
+        ${{ secrets.GEMINI_API_KEY2 }}
+        ${{ secrets.GEMINI_API_KEY3 }}
+        ${{ secrets.GEMINI_API_KEY4 }}
+        ${{ secrets.GEMINI_API_KEY5 }}
+        ${{ secrets.GEMINI_API_KEY_SUB }}
+        ${{ secrets.GEMINI_API_KEY_BACKUP }}
+        ${{ secrets.GOOGLE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: voice-out/tic_lifehack_203825_20261129
+          path: progress
+      - name: Install pinned SDK
+        timeout-minutes: 5
+        run: |
+          set -e
+          python3 -m venv .venv
+          .venv/bin/pip install -q 'google-genai==2.25.0'
+          .venv/bin/python -c "import importlib.metadata as m; assert m.version('google-genai') == '2.25.0'; print(m.version('google-genai'))"
+      - name: Recover validated WAV and generate only missing lines
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          .venv/bin/python -u - <<'PY'
+          import json, os, subprocess, sys, time, wave, hashlib
+          from pathlib import Path
+          from array import array
+          root = Path.cwd()
+          out = root / 'progress'
+          req_path = root / 'voice_batches/tic_lifehack_203825_20261129.json'
+          req = json.loads(req_path.read_text(encoding='utf-8'))
+          assert len(req['lines']) == 12 and req['profile']['voice_name'] == 'Puck' and req['profile']['model'] == 'gemini-3.8-flash-tts'
+          assert [x['id'] for x in req['lines']] == [f'a{i:02}' for i in range(1,13)]
+          print('request sha256', hashlib.sha256(req_path.read_bytes()).hexdigest(), flush=True)
+          keys = list(dict.fromkeys(k.strip() for k in os.environ.get('GEMINI_API_KEYS','').splitlines() if k.strip()))
+          if not keys:
+              raise SystemExit('No configured Gemini key')
+          print('configured keys:', len(keys), flush=True)
+          def duration(path):
+              try:
+                  with wave.open(str(path), 'rb') as w:
+                      n, rate, channels, width = w.getnframes(), w.getframerate(), w.getnchannels(), w.getsampwidth()
+                      pcm = w.readframes(n)
+                      if n <= 0 or rate <= 0 or channels != 1 or width != 2 or len(pcm) != n*channels*width:
+                          return None
+                      if not any(array('h', pcm)):
+                          return None
+                      return round(n/rate, 6)
+              except (OSError, EOFError, wave.Error):
+                  return None
+          manifest, failures = {}, {}
+          provenance_path = out / 'model_provenance.json'
+          provenance = json.loads(provenance_path.read_text()) if provenance_path.exists() else {}
+          def save():
+              for name,obj in [('manifest.json',manifest),('failed.json',failures),('model_provenance.json',provenance)]:
+                  tmp=out/(name+'.tmp')
+                  tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+                  tmp.replace(out/name)
+              subprocess.run(['git','-C',str(out),'add','--','manifest.json','failed.json','model_provenance.json',*[f'{i}.wav' for i in manifest]],check=True)
+              if subprocess.run(['git','-C',str(out),'diff','--cached','--quiet']).returncode:
+                  subprocess.run(['git','-C',str(out),'-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m',f'lifehack: preserve {len(manifest)}/12 WAV [skip ci]'],check=True)
+                  subprocess.run(['git','-C',str(out),'push','origin','HEAD:refs/heads/voice-out/tic_lifehack_203825_20261129'],check=True)
+          for line in req['lines']:
+              lid = line['id']
+              d = duration(out/(lid+'.wav'))
+              if d is not None:
+                  manifest[lid] = d
+                  provenance.setdefault(lid, req['profile']['model'])
+                  print('restored', lid, d, flush=True)
+          save()
+          attempt = 0
+          # Each alternative gets one bounded pass; keep successful WAVs.
+          for rnd, model in enumerate(('gemini-2.5-flash-preview-tts','gemini-2.5-pro-preview-tts')):
+              missing = [l for l in req['lines'] if l['id'] not in manifest]
+              if not missing: break
+              for line in missing:
+                  lid = line['id']
+                  tmp = out/(lid+'.pending.wav')
+                  tmp.unlink(missing_ok=True)
+                  payload = {'text':line['text'],'profile':dict(req['profile'], model=model),'output_path':str(tmp)}
+                  env = dict(os.environ,GEMINI_API_KEY=keys[attempt % len(keys)])
+                  attempt += 1
+                  print('attempt', rnd+1, model, lid, flush=True)
+                  try:
+                      p=subprocess.run([sys.executable,str(root/'examples/gemini_voice_command.py')],input=json.dumps(payload,ensure_ascii=False),text=True,capture_output=True,timeout=75,env=env)
+                      d=duration(tmp) if p.returncode==0 else None
+                      if d is None:
+                          err=(p.stderr or 'invalid audio').strip()[-350:]
+                          for key in keys: err=err.replace(key,'[redacted]')
+                          failures[lid]=err or 'invalid audio'
+                      else:
+                          tmp.replace(out/(lid+'.wav'))
+                          manifest[lid]=d
+                          provenance[lid]=model
+                          failures.pop(lid,None)
+                          save()
+                          print('saved',model,lid,d, f'{len(manifest)}/12',flush=True)
+                  except subprocess.TimeoutExpired:
+                      failures[lid]='timeout 75s'
+                  finally:
+                      tmp.unlink(missing_ok=True)
+                  if lid in failures:
+                      print('failed',lid,failures[lid],flush=True)
+                  time.sleep(3)
+          save()
+          print('final',len(manifest),'/12',flush=True)
+          if len(manifest)!=12: raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tic-lifehack-08g-model-fallback-2
+          path: |
+            progress/a??.wav
+            progress/manifest.json
+            progress/failed.json
+            progress/model_provenance.json
+          if-no-files-found: error
+          retention-days: 30
