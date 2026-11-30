@@ -46,6 +46,13 @@ def run_final(con, *, project_id:str, artifact_root:str|Path, run_id:str|None=No
     evidence=_require_thumbnail_evidence(con,project_id,bg,thumb)
     work=project_artifact_root(artifact_root,project_id)/".work"; out=work/"final_video.mp4"
     result=append_thumbnail(video["path"],thumb["path"],out)
+    from ..v11_admission import enabled, require_master, require_final
+    if enabled():
+        from ..assets import latest_asset
+        main=latest_asset(con,project_id,"MAIN_SOURCE")
+        if not main: raise RuntimeError("PREPROCESS_MASTER_REQUIRED")
+        state=require_master(main["path"],main["metadata"])
+        require_final(out,state,approved_video_sha=video["sha256"],approved_thumbnail_sha=thumb["sha256"])
     art=commit_file_artifact(
         con,project_id=project_id,artifact_type="FINAL_VIDEO",source_path=out,artifact_root=artifact_root,slot="FINAL_VIDEO",created_by_run_id=run_id,
         dependencies=[(video["artifact_id"],video["sha256"]),(thumb["artifact_id"],thumb["sha256"])],
