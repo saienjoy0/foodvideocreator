@@ -101,6 +101,17 @@ class GeminiAIProvider(AIProvider):
             for hook in result.get("hook_packages",[]):
                 if hook.get("hook_id")==result.get("selected_hook_id"):hook["critics"]=review.get("hook_critics") or {}
         return result
+    def review_final_script(self,payload):
+        # Inspect the exact final text, not an earlier draft or its self-rating.
+        return _model(True).ask(_prompt(payload,
+            "独立した最終稿審査。最終字幕本文そのものを各工程・根拠・採用順位・CTA条件と照合。"
+            "料理の作業順と因果、初見日本語、家での再現に役立つ確認済み情報、歴史と伝承の区別、"
+            "同義反復と無意味な実況なし、冒頭の疑問に答えること、音声の余白を厳格確認。"
+            "映像にない分量・時間・温度を断定しない。関連しない情報は要求しない。"
+            "非料理なら料理を捏造しない。AでCTA指定なしなら誘導なし、Bなら末尾のみ。"
+            "不明はfalse。返却形式 {checks:{facts_supported:boolean,recipe_order:boolean,first_time_clarity:boolean,"
+            "no_redundancy:boolean,hook_payoff:boolean,cta_policy:boolean,meaningful_information:boolean,"
+            "preserved_required_claims:boolean},reasons:[string]}。原稿を修正せず審査のみ。"))
     def cta(self,payload):
         return _model().ask(_prompt(payload,"Aは原稿を変えず明示CTAのみ。Bは最後の自然なBASE誘導。形式 {segment_texts:[{segment_id:string,text:string}],policy:'NONE'|'LIKE_FOLLOW'|'BASE'}。"))
     def select_voice(self,payload):
