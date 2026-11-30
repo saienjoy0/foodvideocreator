@@ -120,8 +120,8 @@ def launch(root,assets,checkout):
         else:preview.configure(image="")
         update_buttons()
     def start_job():
-        job=active["job"];files=list(active["files"])
-        work(lambda:submit(root,job,assets,checkout,files,authorized=authorized.get()))
+        job=active["job"];files=list(active["files"]);permission=authorized.get()
+        work(lambda:submit(root,job,assets,checkout,files,authorized=permission))
     def user_cmd(value):
         job=active["job"];work(lambda:command(root,job,assets,checkout,value))
     def approve_now():
