@@ -81,3 +81,49 @@ def test_quota_deferral_reuses_exact_candidate_without_repair(tmp_path,monkeypat
     state=gate.run_job(*args,attempts=3)
     assert state["status"]=="PASS" and calls==["analyze","render","inspect","inspect"]
     assert state["attempts"][-1]["reused_candidate_from"]==1
+
+
+def test_encrypted_resume_cross_session_reuses_only_authenticated_cache(tmp_path,monkeypatch):
+    from pathlib import Path
+    import base64
+    from foodvideocreator import v11_media_client as c, v11_media_worker as w, v11_media_transport as t, v11_preflight
+    from foodvideocreator.v11_ephemeral_voice import init
+    src=tmp_path/"source.mp4";src.write_bytes(b"synthetic test")
+    head="a"*40;oldjob="b"*32;newjob="c"*32
+    monkeypatch.setenv("GITHUB_RUN_ID","1");monkeypatch.setenv("GITHUB_SHA",head)
+    old=tmp_path/"old";sess=init(oldjob,tmp_path/"old_runner")
+    c.prepare([src],sess,oldjob,1,head,old,authorized=True)
+    rec=json.loads((old/"client.json").read_text())
+    source_identity=[{"name":"source_000.mp4","sha256":gate.sha(src)}]
+    cache=r.Checkpoint(tmp_path/"checkpoint_cache")
+    k=r.request_key("gemini-2.5-flash","test",[(b"image","image/jpeg")],False)
+    cache.put(k,{"validated":True})
+    cp=tmp_path/"checkpoint.json";assert cache.export(cp,source_identity)==1
+    st=tmp_path/"state.json"
+    st.write_text(json.dumps({"status":"BLOCKED","checkpoint_entries":1,"sources":[{"path":"input/source_000.mp4","sha256":gate.sha(src)}],"attempts":[]}))
+    raw=t.pack({"state.json":st,"checkpoint.json":cp},{"operation":"stage00","status":"BLOCKED","input_files":{n:{key:x[key] for key in ("sha256","size")} for n,x in rec["sources"].items()}},t.OUTPUT_MAX)
+    previous=tmp_path/"result.enc";previous.write_bytes(t.seal_output(raw,oldjob,(old/"request.key").read_bytes()))
+    monkeypatch.setenv("GITHUB_RUN_ID","2")
+    new=tmp_path/"new";runner=tmp_path/"new_runner";sess=init(newjob,runner)
+    c.prepare_resume(previous,old,sess,newjob,2,head,new,authorized=True)
+    h=json.loads((new/"header.json").read_text())
+    chunks=[base64.b64decode((new/f"part_{i:04d}.b64").read_bytes()) for i in range(len(h["chunks"]))]
+    request,key=t.open_input(h,chunks,(runner/"private.pem").read_bytes(),newjob,2,head)
+    monkeypatch.setattr(v11_preflight,"require",lambda:None)
+    monkeypatch.setenv("FVC_GEMINI_CHECKPOINT","")
+    monkeypatch.setenv("FVC_MEDIA_EDIT_AUTHORIZED","0")
+    monkeypatch.setenv("FVC_PREPROCESS_CLEAN","")
+    def run_job(sources,work,*args,**kw):
+        import os
+        assert r.Checkpoint(os.environ["FVC_GEMINI_CHECKPOINT"]).get(k)=={"validated":True}
+        return {"status":"BLOCKED","sources":[{"path":str(sources[0]),"sha256":gate.sha(sources[0])}],"attempts":[],"reason":"GEMINI_RATE_LIMIT_DEFERRED"}
+    monkeypatch.setattr(w,"run_job",run_job)
+    status,output=w.execute(runner,request)
+    assert status=="BLOCKED"
+    ret=tmp_path/"new.enc";ret.write_bytes(t.seal_output(output,newjob,key))
+    restored=c.restore(ret,new)
+    state=json.loads(Path(restored["state_path"]).read_text())
+    assert restored["status"]=="BLOCKED" and state["checkpoint_restored_entries"]==1 and state["checkpoint_entries"]==1
+    (old/"result/checkpoint.json").write_text("{}")
+    with pytest.raises(RuntimeError,match="RESTORED_FILE_CHANGED"):
+        c.prepare_resume(previous,old,sess,newjob,2,head,tmp_path/"bad",authorized=True)
