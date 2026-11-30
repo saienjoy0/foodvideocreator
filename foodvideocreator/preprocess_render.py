@@ -13,7 +13,7 @@ from .preprocess_gate import call, probe, sha
 
 
 def make_timeline(clips, opening_product, ending_product):
-    timeline = [(i, float(c["start"]), float(c["end"])) for i,c in enumerate(clips)]
+    timeline = [(i,float(a),float(b)) for i,c in enumerate(clips) for a,b in c.get("intervals",[[c["start"],c["end"]]])]
     if any(not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b) for _,a,b in timeline):
         raise ValueError("invalid trim")
     duration = sum(b-a for _,a,b in timeline)
@@ -117,7 +117,11 @@ def render(payload):
     listing=work/"concat.txt"
     listing.write_text("".join(f"file '{p.name}'\n" for p in parts))
     run_ffmpeg(["-f","concat","-safe","1","-i",str(listing),"-c","copy","-movflags","+faststart",str(out)])
-    return {"timeline":[{"source_index":i,"start":a,"end":b} for i,a,b in timeline],"speed":speed,
+    mapped=[]; cursor=0.0
+    for i,a,b in timeline:
+        end=cursor+(b-a)/speed
+        mapped.append({"source_index":i,"start":a,"end":b,"output_start":cursor,"output_end":end});cursor=end
+    return {"timeline":mapped,"speed":speed,
             "output_sha256":sha(out)}
 
 
