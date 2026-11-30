@@ -60,8 +60,16 @@ def execute(root,raw):
     files={}
     if operation=="stage00":
         names=meta.get("sources")
-        if not isinstance(names,list) or not names or len(set(names))!=len(names) or set(names)!=set(m["files"]) or any(not re.fullmatch(r"source_[0-9]{3}\.(mp4|mov|mkv|webm|avi|m4v)",n) for n in names):
+        resume=meta.get("resume_checkpoint",False)
+        if type(resume) is not bool:raise RuntimeError("MEDIA_CHECKPOINT_INVALID")
+        extras={"checkpoint.json"} if resume else set()
+        if not isinstance(names,list) or not names or len(set(names))!=len(names) or set(names)|extras!=set(m["files"]) or any(not re.fullmatch(r"source_[0-9]{3}\.(mp4|mov|mkv|webm|avi|m4v)",n) for n in names):
             raise RuntimeError("MEDIA_SOURCE_MANIFEST_INVALID")
+        from .v11_gemini_resilience import Checkpoint
+        cache=Checkpoint(root/"api_cache")
+        source_identity=[{"name":n,"sha256":m["files"][n]["sha256"]} for n in names]
+        restored_entries=cache.restore(incoming/"checkpoint.json",source_identity) if resume else 0
+        os.environ["FVC_GEMINI_CHECKPOINT"]=str(cache.root)
         base=shlex.quote(sys.executable)+" -m foodvideocreator.v11_preprocess_adapters "
         os.environ["FVC_PREPROCESS_CLEAN"]=base+"clean"
         state=run_job([incoming/n for n in names],work,base+"analyze",shlex.quote(sys.executable)+" -m foodvideocreator.preprocess_render",base+"inspect",attempts=3,timeout=3600)
@@ -83,6 +91,10 @@ def execute(root,raw):
         for plan in state.get("analysis",{}).get("frame_plans",[]):
             p=Path(plan["path"])
             if p.is_file() and sha(p)==plan["sha256"]:files["work/"+p.name]=p
+        checkpoint=root/"checkpoint.json"
+        state["checkpoint_entries"]=cache.export(checkpoint,source_identity)
+        state["checkpoint_restored_entries"]=restored_entries
+        if state["status"]!="PASS":files["checkpoint.json"]=checkpoint
         report=root/"state.json";report.write_text(json.dumps(rebase(state),ensure_ascii=False),encoding="utf-8")
         files["state.json"]=report
         status=state["status"]
