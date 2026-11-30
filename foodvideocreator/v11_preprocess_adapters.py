@@ -59,6 +59,25 @@ def rows_exact(result,ids):
     if sorted(r["id"] for r in rows)!=list(ids): raise RuntimeError("FRAME_COVERAGE_INCOMPLETE")
     return sorted(rows,key=lambda x:x["id"])
 
+def _validate_source_batch(result,batch,evidence):
+    for r,(_,img),obs in zip(result,batch,evidence):
+        r["source_ocr"]=obs["ocr"]
+        if r.get("scene") not in SCENES or r.get("uncertain") is not False or not isinstance(r.get("overlays"),list):
+            raise RuntimeError("SOURCE_FRAME_UNCERTAIN")
+        r["subject_box"]=named_box(r["subject_box"])
+        box_pixels(r["subject_box"],img.shape[1],img.shape[0])
+        for item in r["overlays"]:
+            if item.get("kind") not in KINDS or not isinstance(item.get("text"),str) or not isinstance(item.get("translation"),str):
+                raise RuntimeError("SOURCE_OVERLAY_INVALID")
+            if not 0<=float(item["confidence"])<=1: raise RuntimeError("SOURCE_CONFIDENCE_INVALID")
+            item["box"]=named_box(item["box"])
+            box_pixels(item["box"],img.shape[1],img.shape[0])
+            if item["kind"] in {"subtitle","title","safety","account_id"} and item["text"]:
+                item["box"],item["bbox_source"]=align(item["text"],obs["ocr"],img.shape[1],img.shape[0],item["box"])
+                box_pixels(item["box"],img.shape[1],img.shape[0])
+            if item["kind"] in {"subtitle","title","safety"} and (not item["text"].strip() or not japanese_translation(item["translation"])):
+                raise RuntimeError("SCREEN_TEXT_TRANSLATION_MISSING")
+
 def _source_frames(client,path):
     rows=[]
     size=int(os.getenv("FVC_FRAME_BATCH","12"))
@@ -76,26 +95,24 @@ def _source_frames(client,path):
         "Return every frame ID once: "+str(ids))
         evidence=[{"id":i,"ocr":ocr(img,psm=11)} for i,img in batch]
         prompt+=" OCR evidence (may contain mistakes): "+json.dumps(evidence,ensure_ascii=False)+" Consider visible Chinese text even if classified as a title rather than subtitle; report every added text region with original and Japanese translation."
-        data=client.ask(prompt,_parts(client,batch),checkpoint=True)
-        result=rows_exact(data,ids)
-        for r,(_,img),obs in zip(result,batch,evidence):
-            r["source_ocr"]=obs["ocr"]
-            if r.get("scene") not in SCENES or r.get("uncertain") is not False or not isinstance(r.get("overlays"),list):
-                raise RuntimeError("SOURCE_FRAME_UNCERTAIN")
-            r["subject_box"]=named_box(r["subject_box"])
-            box_pixels(r["subject_box"],img.shape[1],img.shape[0])
-            for item in r["overlays"]:
-                if item.get("kind") not in KINDS or not isinstance(item.get("text"),str) or not isinstance(item.get("translation"),str):
-                    raise RuntimeError("SOURCE_OVERLAY_INVALID")
-                if not 0<=float(item["confidence"])<=1: raise RuntimeError("SOURCE_CONFIDENCE_INVALID")
-                item["box"]=named_box(item["box"])
-                box_pixels(item["box"],img.shape[1],img.shape[0])
-                if item["kind"] in {"subtitle","title","safety","account_id"} and item["text"]:
-                    item["box"],item["bbox_source"]=align(item["text"],obs["ocr"],img.shape[1],img.shape[0],item["box"])
-                    box_pixels(item["box"],img.shape[1],img.shape[0])
-                if item["kind"] in {"subtitle","title","safety"} and (not item["text"] or not japanese_translation(item["translation"])):
-                    raise RuntimeError("SCREEN_TEXT_TRANSLATION_MISSING")
-        client.remember()
+        prompt+=" 翻訳対象の subtitle・title・safety は実際に読めた原文と自然な日本語訳を必ず両方返す。英語訳や空欄は禁止。文字を含まない装飾は logo、プラットフォームの操作表示は ui、IDは account_id として実物に即して分類する。読めない原文を創作せず uncertain=true とする。"
+        parts=_parts(client,batch)
+        for attempt in range(3):
+            # Re-inspect the actual full batch on a translation-specific failure.
+            # Never cache a rejected response, drop an overlay, or invent text.
+            retry_prompt=prompt if attempt==0 else prompt+(
+                "\n前回は画面文字の原文または日本語訳が欠けていた。実画像とOCRを再確認し、全フレームIDを返す。"
+                "中国語原文を正確に転記し、translation は日本語のみ。英語で答えない。"
+                "ロゴやID、タイトル、安全表示を誤分類しない。確認できない文字は uncertain=true。"
+                "再確認回数: "+str(attempt))
+            result=rows_exact(client.ask(retry_prompt,parts,checkpoint=True),ids)
+            try:
+                _validate_source_batch(result,batch,evidence)
+            except RuntimeError as exc:
+                if str(exc)!="SCREEN_TEXT_TRANSLATION_MISSING" or attempt==2:raise
+                continue
+            client.remember()
+            break
         rows.extend(result)
     return rows
 
