@@ -147,8 +147,21 @@ def clean_video(source, output, rows, *, attempt):
          "-c:v","libx264","-crf","17","-pix_fmt","yuv420p","-c:a","copy","-movflags","+faststart",str(output)]
     proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stderr=subprocess.DEVNULL)
     try:
-        for i,img in frame_stream(source):
-            proc.stdin.write(inpaint_frame(img,rows[i]["overlays"],attempt=attempt).tobytes())
+        from collections import deque
+        from itertools import islice
+        from .v11_temporal_repair import temporal_repair
+        stream=iter(frame_stream(source))
+        radius=2 if attempt<=2 else 4
+        queue=deque(islice(stream,radius+1))
+        past=deque(maxlen=radius)
+        while queue:
+            i,img=queue.popleft()
+            neighbors=[(other,rows[j]["overlays"]) for j,other in (*past,*queue)]
+            repaired=temporal_repair(img,rows[i]["overlays"],neighbors,attempt=attempt)
+            proc.stdin.write(repaired.tobytes())
+            past.append((i,img))
+            nxt=next(stream,None)
+            if nxt is not None:queue.append(nxt)
         proc.stdin.close()
         if proc.wait()!=0: raise RuntimeError("REPAIR_ENCODE_FAILED")
     except BaseException:
