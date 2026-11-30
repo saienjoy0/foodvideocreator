@@ -7,6 +7,7 @@ resume from the recorded run and request files. No plaintext is uploaded.
 from __future__ import annotations
 import base64
 import json
+import os
 import secrets
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ from .preprocess_gate import sha
 WORKFLOW="tic-v11-encrypted-media.yml"
 
 def publish_ciphertext(root,job):
+    if os.getenv("FVC_PUBLIC_CIPHERTEXT_ALLOWED")!="1":raise RuntimeError("PUBLIC_CIPHERTEXT_TRANSFER_CONSENT_REQUIRED")
     prefix=f"v11_media_requests/{job}/"
     header=json.loads((root/"header.json").read_text())
     names=[f"part_{i:04d}.b64" for i in range(len(header["chunks"]))]+["header.json"]
@@ -53,6 +55,7 @@ def publish_ciphertext(root,job):
 
 def run(root,*,sources=None,final_files=None,gemini_request=None,authorized=False,max_wait=7200):
     if not authorized:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
+    if os.getenv("FVC_PUBLIC_CIPHERTEXT_ALLOWED")!="1":raise RuntimeError("PUBLIC_CIPHERTEXT_TRANSFER_CONSENT_REQUIRED")
     if sum(bool(x) for x in (sources,final_files,gemini_request))!=1:raise ValueError("exactly one media operation required")
     if not 0<max_wait<=10800:raise ValueError("invalid wait budget")
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True,mode=0o700)
