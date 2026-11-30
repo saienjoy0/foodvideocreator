@@ -37,6 +37,10 @@ class AdapterBlocked(ValueError):
 DEFERRED_CODES={"GEMINI_RATE_LIMIT_DEFERRED","GEMINI_SERVICE_DEFERRED","GEMINI_CALL_BUDGET_EXHAUSTED"}
 
 
+def is_deferred(code):
+    return code in DEFERRED_CODES or bool(re.fullmatch(r"V11_REMOTE_GEMINI_PENDING:[a-f0-9]{64}",code))
+
+
 def call(command, payload, timeout):
     try:
         result = subprocess.run(shlex.split(command), input=json.dumps(payload),
@@ -200,14 +204,14 @@ def run_job(sources, job_dir, analyze_cmd, render_cmd, inspect_cmd, *, attempts=
                     return save("PASS", master=str(candidate), master_sha256=digest, reason=None,resume_available=False)
             except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
                 entry["errors"] = [str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__]
-                if isinstance(exc,AdapterBlocked) and str(exc) in DEFERRED_CODES:
+                if isinstance(exc,AdapterBlocked) and is_deferred(str(exc)):
                     entry["status"]="DEFERRED"
                     return save("BLOCKED",reason=str(exc),resume_available=True)
             entry["status"] = "FAIL"
             save("FAIL")
         return save("BLOCKED", reason="attempt budget exhausted; resume with same job directory")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        return save("BLOCKED", reason=str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__,resume_available=isinstance(exc,AdapterBlocked) and str(exc) in DEFERRED_CODES)
+        return save("BLOCKED", reason=str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__,resume_available=isinstance(exc,AdapterBlocked) and is_deferred(str(exc)))
 
 
 def main(argv=None):
