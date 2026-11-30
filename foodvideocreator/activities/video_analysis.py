@@ -10,12 +10,12 @@ from ..media import ffprobe, sample_frames, verify_decode
 from ..providers.base import AIProvider
 
 
-def run_video_analysis(con, *, project_id: str, source_path: str | Path, artifact_root: str | Path, provider: AIProvider, dish_name: str | None = None, run_id: str | None = None, rule_bundle: dict[str,Any] | None = None) -> dict[str, Any]:
+def run_video_analysis(con, *, project_id: str, source_path: str | Path, artifact_root: str | Path, provider: AIProvider, dish_name: str | None = None, run_id: str | None = None, rule_bundle: dict[str,Any] | None = None, preprocess_evidence:dict | None=None) -> dict[str, Any]:
     source_path=Path(source_path)
     info=ffprobe(source_path)
     frames=sample_frames(source_path, project_artifact_root(artifact_root,project_id)/"analysis_frames")
-    semantic=provider.video_semantic_analysis({"dish_name":dish_name,"video_path":str(source_path),"video_info":info,"sample_frames":[str(p) for p in frames],"rule_bundle":rule_bundle})
-    analysis={"video":info,"full_decode":verify_decode(source_path),"sample_frames":[str(p) for p in frames],**semantic}
+    semantic=provider.video_semantic_analysis({"dish_name":dish_name,"video_path":str(source_path),"video_info":info,"sample_frames":[str(p) for p in frames],"rule_bundle":rule_bundle,"preprocess_evidence":preprocess_evidence})
+    analysis={"video":info,"full_decode":verify_decode(source_path),"sample_frames":[str(p) for p in frames],**semantic,"preprocess_evidence":preprocess_evidence}
 
     scene_ids=ensure_scene_ids(analysis)
     attention=attention_segments_result(analysis.get("attention_segments"),float(info.get("duration",0) or 0),set(scene_ids))
