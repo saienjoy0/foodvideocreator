@@ -73,9 +73,12 @@ def _source_frames(client,path):
         "Scene product means final finished product shown, not an ingredient. Outro means actual advertising/follow/search UI. "
         "Black means actually blank black frame. Mark uncertain if an overlay or scene cannot be resolved. "
         "Return every frame ID once: "+str(ids))
+        evidence=[{"id":i,"ocr":ocr(img,psm=11)} for i,img in batch]
+        prompt+=" OCR evidence (may contain mistakes): "+json.dumps(evidence,ensure_ascii=False)+" Consider visible Chinese text even if classified as a title rather than subtitle; report every added text region with original and Japanese translation."
         data=client.ask(prompt,_parts(client,batch))
         result=rows_exact(data,ids)
-        for r,(_,img) in zip(result,batch):
+        for r,(_,img),obs in zip(result,batch,evidence):
+            r["source_ocr"]=obs["ocr"]
             if r.get("scene") not in SCENES or r.get("uncertain") is not False or not isinstance(r.get("overlays"),list):
                 raise RuntimeError("SOURCE_FRAME_UNCERTAIN")
             for item in r["overlays"]:
