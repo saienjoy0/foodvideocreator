@@ -60,12 +60,13 @@ def prepare_rpc(request,session,job,run_id,head_sha,root,*,authorized=False):
         files[name]=path
     return prepare_bundle(files,{"operation":"gemini_json","authorized":True},session,job,run_id,head_sha,root)
 
-def connector_handoff(root):
+def connector_handoff(root,*,allow_public_ciphertext=False):
     """Export ciphertext-only line-wrapped TXT files for the ChatGPT file reader.
 
     Never include local request.key, client.json, original media or transcripts.
     Git blob SHA-1 checks exact reconstructed bytes before publishing the tree.
     """
+    if not allow_public_ciphertext:raise RuntimeError("PUBLIC_CIPHERTEXT_TRANSFER_CONSENT_REQUIRED")
     import hashlib
     root=Path(root).resolve()
     header=json.loads((root/"header.json").read_text())
@@ -169,13 +170,13 @@ def main():
     q=sub.add_parser("prepare");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("sources",nargs="+");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("prepare-final");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("final");q.add_argument("body");q.add_argument("thumbnail");q.add_argument("payload");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("prepare-rpc");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("request");q.add_argument("--authorized",action="store_true")
-    q=sub.add_parser("handoff");q.add_argument("root")
+    q=sub.add_parser("handoff");q.add_argument("root");q.add_argument("--allow-public-ciphertext",action="store_true")
     q=sub.add_parser("restore");q.add_argument("result");q.add_argument("root")
     a=p.parse_args()
     if a.mode=="prepare":r=prepare(a.sources,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="prepare-final":r=prepare_final(a.final,a.body,a.thumbnail,a.payload,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="prepare-rpc":r=prepare_rpc(a.request,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
-    elif a.mode=="handoff":r=connector_handoff(a.root)
+    elif a.mode=="handoff":r=connector_handoff(a.root,allow_public_ciphertext=a.allow_public_ciphertext)
     else:r=restore(a.result,a.root)
     print(json.dumps(r,ensure_ascii=False))
     return 0 if r.get("status")!="BLOCKED" else 2
