@@ -16,6 +16,9 @@ EXTENSIONS={".mp4",".mov",".mkv",".webm",".avi",".m4v"}
 
 def prepare_bundle(files,meta,session,job,run_id,head_sha,root):
     if meta.get("authorized") is not True:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
+    if session is None:
+        from .v11_media_upload_first import prepare as prepare_v3
+        return prepare_v3(files,meta,job,root)
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True,mode=0o700)
     if any((root/n).exists() for n in ("request.key","client.json","header.json")):raise RuntimeError("MEDIA_SESSION_ALREADY_PREPARED")
     data=pack(files,meta,INPUT_MAX)
