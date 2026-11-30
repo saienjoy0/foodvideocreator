@@ -74,7 +74,10 @@ def main(argv=None):
         asset=app.import_user_asset("MAIN_SOURCE",result["master"],
                     {"preprocess_state":str(Path(a.job_dir).resolve()/"state.json"),
                      "preprocess_sha256":result["master_sha256"],"preprocess_status":"PASS"})
-        print(json.dumps(asset,ensure_ascii=False,indent=2));return
+        if os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
+            from .v11_flow import drive
+            asset["next"]=drive(app,"VIDEO_ANALYSIS")
+        print(json.dumps(asset,ensure_ascii=False,indent=2,default=str));return
     if a.cmd=="import-asset":
         if a.role=="MAIN_SOURCE" and os.getenv("FVC_REQUIRE_PREPROCESS")=="1":
             raise SystemExit("Use preprocess-import; raw MAIN_SOURCE import is disabled")
