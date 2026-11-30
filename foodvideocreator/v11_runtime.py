@@ -118,11 +118,18 @@ def main(argv=None):
     s.add_parser("setup")
     q=s.add_parser("submit");q.add_argument("job");q.add_argument("sources",nargs="+");q.add_argument("--authorized",action="store_true")
     q=s.add_parser("user");q.add_argument("job");q.add_argument("text")
+    q=s.add_parser("background");q.add_argument("job");q.add_argument("path")
+    q=s.add_parser("status");q.add_argument("job")
     a=p.parse_args(argv)
     if a.op=="setup":result=setup(a.root)
     elif not a.assets:p.error("--assets is required for jobs")
     elif a.op=="submit":result=submit(a.root,a.job,a.assets,a.checkout,a.sources,authorized=a.authorized)
-    else:result=command(a.root,a.job,a.assets,a.checkout,a.text)
+    elif a.op=="user":result=command(a.root,a.job,a.assets,a.checkout,a.text)
+    else:
+        path,args=job_args(a.root,a.job,a.assets,a.checkout)
+        if not (path/"submission.json").is_file():raise RuntimeError("SUBMISSION_REQUIRED")
+        env=runtime_env(a.root);env["FVC_MEDIA_EDIT_AUTHORIZED"]="1"
+        result=run_cli(args+(["background-handoff",str(Path(a.path).resolve())] if a.op=="background" else ["status"]),a.checkout,env)
     print(json.dumps(result,ensure_ascii=False,indent=2,default=str))
     return 0
 
