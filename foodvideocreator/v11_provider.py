@@ -100,6 +100,8 @@ class GeminiAIProvider(AIProvider):
         return result
     def cta(self,payload):
         return _model().ask(_prompt(payload,"Aは原稿を変えず明示CTAのみ。Bは最後の自然なBASE誘導。形式 {segment_texts:[{segment_id:string,text:string}],policy:'NONE'|'LIKE_FOLLOW'|'BASE'}。"))
+    def select_voice(self,payload):
+        return _model().ask(_prompt(payload,"映像に最適なGemini TTS音声を選択。性別、年齢感、音程、熱量、自然な話速を判断。voice_nameはPuck, Kore, Charon, Aoede, Fenrir, Zephyr, Leda, Orus, Achirdから選択。形式 {voice_name:string,style:string,gender:string,age:string,pitch:string,energy:string}。styleには早口を要求せず、自然で明瞭な日本語の指示を含む。"))
     def verify_line(self,path,text,duration):
         g=_model(True)
         return g.ask(_prompt({"approved":text,"duration":duration},
