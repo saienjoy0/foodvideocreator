@@ -43,6 +43,23 @@ def prepare_final(final,body,thumbnail,payload,session,job,run_id,head_sha,root,
     files={n:Path(p).resolve() for n,p in (("final.mp4",final),("body.mp4",body),("thumbnail.jpg",thumbnail),("payload.json",payload))}
     return prepare_bundle(files,{"operation":"final_qa","authorized":True},session,job,run_id,head_sha,root)
 
+def prepare_rpc(request,session,job,run_id,head_sha,root,*,authorized=False):
+    if not authorized:raise RuntimeError("AUTHORIZED_MEDIA_REQUIRED")
+    from .v11_remote_gemini import MODELS,MIMES,request_id
+    request=Path(request).resolve()
+    spec=json.loads(request.read_text())
+    if spec.get("version")!=1 or spec.get("model") not in MODELS:raise RuntimeError("REMOTE_GEMINI_REQUEST_INVALID")
+    files={"request.json":request}
+    for p in spec["parts"]:
+        if "file" not in p:continue
+        from .v11_media_transport import safe_name
+        name=safe_name(p["file"])
+        if "/" in name or name in files:raise RuntimeError("REMOTE_GEMINI_PART_INVALID")
+        path=request.parent/name
+        if p["mime"] not in MIMES or not name.endswith(MIMES[p["mime"]]) or sha(path)!=p["sha256"]:raise RuntimeError("REMOTE_GEMINI_PART_HASH_MISMATCH")
+        files[name]=path
+    return prepare_bundle(files,{"operation":"gemini_json","authorized":True},session,job,run_id,head_sha,root)
+
 def connector_handoff(root):
     """Export ciphertext-only line-wrapped TXT files for the ChatGPT file reader.
 
@@ -98,6 +115,13 @@ def restore(result,root):
     if meta.get("input_files")!=expected:raise RuntimeError("MEDIA_RESULT_INPUT_MISMATCH")
     for p in record["sources"].values():
         if sha(p["path"])!=p["sha256"]:raise RuntimeError("MEDIA_ORIGINAL_CHANGED")
+    if record["operation"]=="gemini_json":
+        from .v11_remote_gemini import request_id
+        report=json.loads((target/"response.json").read_text())
+        spec=json.loads(Path(record["sources"]["request.json"]["path"]).read_text())
+        if report.get("request_id")!=request_id(spec):raise RuntimeError("REMOTE_GEMINI_RESPONSE_IDENTITY")
+        if (meta.get("status")=="PASS")!=isinstance(report.get("response"),dict):raise RuntimeError("REMOTE_GEMINI_RESPONSE_STATUS_MISMATCH")
+        return {"status":meta["status"],"report_path":str(target/"response.json")}
     if record["operation"]=="final_qa":
         from .v11_admission import FINAL_CHECKS
         from .preprocess_gate import DETECTORS,probe
@@ -144,11 +168,13 @@ def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="mode",required=True)
     q=sub.add_parser("prepare");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("sources",nargs="+");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("prepare-final");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("final");q.add_argument("body");q.add_argument("thumbnail");q.add_argument("payload");q.add_argument("--authorized",action="store_true")
+    q=sub.add_parser("prepare-rpc");q.add_argument("session");q.add_argument("job");q.add_argument("run_id");q.add_argument("head_sha");q.add_argument("root");q.add_argument("request");q.add_argument("--authorized",action="store_true")
     q=sub.add_parser("handoff");q.add_argument("root")
     q=sub.add_parser("restore");q.add_argument("result");q.add_argument("root")
     a=p.parse_args()
     if a.mode=="prepare":r=prepare(a.sources,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="prepare-final":r=prepare_final(a.final,a.body,a.thumbnail,a.payload,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
+    elif a.mode=="prepare-rpc":r=prepare_rpc(a.request,json.loads(Path(a.session).read_text()),a.job,a.run_id,a.head_sha,a.root,authorized=a.authorized)
     elif a.mode=="handoff":r=connector_handoff(a.root)
     else:r=restore(a.result,a.root)
     print(json.dumps(r,ensure_ascii=False))
