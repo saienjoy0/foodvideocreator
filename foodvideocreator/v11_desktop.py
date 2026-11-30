@@ -10,7 +10,7 @@ import threading
 import queue
 import uuid
 from pathlib import Path
-from .v11_runtime import submit,command,job_args,runtime_env,run_cli,job_paths
+from .v11_runtime import submit,command,job_args,runtime_env,run_cli,job_paths,resume_job
 from .artifacts import sha256_file
 
 def snapshot(root,job):
@@ -36,7 +36,7 @@ def approve_displayed(root,job,assets,checkout,gate_id,artifact_sha):
     gate=snapshot(root,job)["gate"]
     if not gate or gate["gate_id"]!=gate_id or gate["artifact_sha256"]!=artifact_sha:
         raise RuntimeError("V11_DESKTOP_DISPLAYED_GATE_CHANGED")
-    return command(root,job,assets,checkout,"OK")
+    return command(root,job,assets,checkout,"OK",expected_gate_id=gate_id,expected_artifact_sha=artifact_sha)
 
 def launch(root,assets,checkout):
     import tkinter as tk
@@ -109,7 +109,7 @@ def launch(root,assets,checkout):
             if slot in arts and (not gate or gate["path"]!=arts[slot]):
                 d=json.loads(Path(arts[slot]).read_text(encoding="utf-8"))
                 lines.extend([slot,d.get("display_text") or d.get("text") or json.dumps(d,ensure_ascii=False,indent=2)])
-        if "FINAL_VIDEO" in arts:lines.extend(["最終動画",arts["FINAL_VIDEO"]])
+        if "FINAL_VIDEO" in arts and s["stage"] in {"PUBLISHING_A","PUBLISHING_B"} and s["substate"]=="COMPLETE":lines.extend(["最終動画",arts["FINAL_VIDEO"]])
         show_text("\n\n".join(lines) or "制作状況を確認中です。")
         p=(gate["path"] if gate and Path(gate["path"]).suffix.lower() in {".jpg",".jpeg",".png",".webp"} else arts.get("THUMBNAIL_TEXT") or arts.get("THUMBNAIL_BG"))
         if p:
@@ -159,7 +159,7 @@ def launch(root,assets,checkout):
                 if stop:status.set(str(stop.get("prompt") or stop.get("reason") or stop["status"]))
         window.after(250,poll)
     start=ttk.Button(controls,text="制作開始",command=start_job);start.pack(side="left")
-    resume=ttk.Button(controls,text="再開",command=lambda:user_cmd("開始"));resume.pack(side="left",padx=5)
+    resume=ttk.Button(controls,text="再開",command=lambda:work(lambda:resume_job(root,active["job"],assets,checkout)));resume.pack(side="left",padx=5)
     approve=ttk.Button(controls,text="表示した成果物を承認",command=approve_now);approve.pack(side="left",padx=5)
     background=ttk.Button(controls,text="代替AI背景を選ぶ",command=external);background.pack(side="left",padx=5)
     bgm_buttons=[]
