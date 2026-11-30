@@ -251,6 +251,8 @@ class PipelineApp:
         if intent=="APPROVE":
             row=self.con.execute("SELECT * FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
             if not row: raise RuntimeError("NO_OPEN_GATE")
+            expected_gate=kwargs.pop("expected_gate_id",None);expected_sha=kwargs.pop("expected_artifact_sha",None)
+            if (expected_gate is not None and expected_gate!=row["gate_id"]) or (expected_sha is not None and expected_sha!=row["artifact_sha256"]):raise RuntimeError("V11_DISPLAYED_GATE_CHANGED")
             source_step=self._step_for_gate_stage(row["stage"]); decision=self.approve_open_gate(decision="APPROVE")
             return {"command":cmd,"decision":decision,"next":self._execute_next_after(source_step,**kwargs)}
         if intent=="EDITORIAL_OVERRIDE":
