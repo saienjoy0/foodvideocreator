@@ -41,6 +41,7 @@ jobs:
           assert d['profile']['voice_name']=='Puck'
           s=pathlib.Path('scripts/tic_acorn_resume_20261129.py').read_text()
           s=s.replace('tic_acorn_tofu_20261122_08g_v1','tic-pole-acrobat-777457-20261130').replace("== 19","== 7").replace("!= 19","!= 7").replace("/19;","/7;")
+          s=s.replace("['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts']", "['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts']")
           pathlib.Path('/tmp/tic_pole_acrobat_tts.py').write_text(s)
           PY
           set -o pipefail
