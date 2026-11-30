@@ -93,6 +93,8 @@ class PipelineApp:
     def execute(self, step_name:str, **kwargs:Any)->dict[str,Any]:
         from .v11_admission import enabled, require_master
         if enabled():
+            if self.con.execute("SELECT 1 FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone():
+                raise RuntimeError("V11_OPEN_USER_GATE")
             main = latest_asset(self.con, self.project_id, "MAIN_SOURCE")
             if not main: raise RuntimeError("PREPROCESS_MASTER_REQUIRED")
             require_master(main["path"], main["metadata"])
@@ -149,11 +151,23 @@ class PipelineApp:
     def approve_open_gate(self, *, decision:str="APPROVE") -> dict[str,Any]:
         row=self.con.execute("SELECT * FROM gates WHERE project_id=? AND status='OPEN'",(self.project_id,)).fetchone()
         if not row: raise RuntimeError("NO_OPEN_GATE")
+        from .v11_admission import enabled
+        if enabled():
+            from .artifacts import artifact_is_fresh
+            step=self._step_for_gate_stage(row["stage"])
+            if not artifact_is_fresh(self.con,row["artifact_id"]):
+                raise RuntimeError("V11_APPROVAL_BYTES_CHANGED")
+            current=get_candidate(self.con,self.project_id,GATE_SLOT[step])
+            if not current or current["artifact_id"]!=row["artifact_id"] or self._blocking_check_failures(step):
+                raise RuntimeError("V11_APPROVAL_QA_STALE")
         decide_gate(self.con,project_id=self.project_id,gate_id=row["gate_id"],presentation_id=row["presentation_id"],artifact_sha256=row["artifact_sha256"],decision=decision)
         side_effect=None
         if decision=="APPROVE" and row["stage"]=="SCRIPT_FINAL_APPROVAL":
             lock=create_script_lock(self.con,project_id=self.project_id,artifact_root=self.artifact_root)
             self.con.execute("UPDATE artifact_slots SET current_approved_id=current_candidate_id,change_pending=0 WHERE project_id=? AND slot='SCRIPT_LOCK'",(self.project_id,)); self.con.commit(); side_effect=lock
+        if enabled():
+            set_state(self.con,self.project_id,step,"COMPLETE" if decision=="APPROVE" else "REVISION_REQUESTED")
+            self.con.commit()
         return {"gate_id":row["gate_id"],"stage":row["stage"],"decision":decision,"side_effect":side_effect}
 
     def confirm_dish_identity(self, dish_name:str) -> dict[str,Any]:
@@ -168,6 +182,12 @@ class PipelineApp:
         for check_type in ("CHECK_ATTENTION_SEGMENTS","CHECK_VIDEO_ANALYSIS_COMPLETE"):
             prev=self.con.execute("SELECT result,measurement_json FROM checks WHERE project_id=? AND check_type=? AND artifact_id=? ORDER BY check_id DESC LIMIT 1",(self.project_id,check_type,old["artifact_id"])).fetchone()
             if prev: record_check(self.con,self.project_id,check_type,artifact_id=art["artifact_id"],artifact_sha256=art["sha256"],measurement=json.loads(prev["measurement_json"]),result=prev["result"])
+        from .v11_admission import enabled
+        if enabled():
+            from .v11_flow import internal_accept,drive
+            internal_accept(self,"VIDEO_ANALYSIS","ANALYSIS")
+            set_state(self.con,self.project_id,"VIDEO_ANALYSIS","COMPLETE"); self.con.commit()
+            return {"artifact":art,"next":drive(self,"RESEARCH_RANKING")}
         gate=self._open_step_gate("VIDEO_ANALYSIS"); return {"artifact":art,"gate":gate}
 
     def _resolve_audio_policy_if_possible(self) -> str | None:
