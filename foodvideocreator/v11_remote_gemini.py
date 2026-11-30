@@ -44,6 +44,42 @@ def make_request(model,prompt,parts,search,root):
         else:write_private(p,b)
     return root,identity
 
+def recover_deferred(folder,identity,session,response,report,*,now=None):
+    """Archive authenticated retryable failures; retry exactly the same request.
+
+    No permanent failure, budget exhaustion, or partial output is promoted.
+    Retry delay and limit are persisted across host restarts.
+    """
+    import time
+    import fcntl
+    from .v11_gemini_resilience import atomic
+    from pathlib import Path
+    folder=Path(folder);session=Path(session);response=Path(response)
+    error=report.get("error")
+    delays={"GEMINI_RATE_LIMIT_DEFERRED":300,"GEMINI_SERVICE_DEFERRED":60}
+    if error not in delays:raise RuntimeError("REMOTE_GEMINI_CALL_BLOCKED")
+    now=time.time() if now is None else now
+    with (folder/"retry.lock").open("a+") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        archive=folder/"failed_sessions";archive.mkdir(exist_ok=True,mode=0o700)
+        previous=sorted(p for p in archive.iterdir() if p.is_dir() and p.name.isdigit())
+        if len(previous)>=2:raise RuntimeError("REMOTE_GEMINI_RETRY_BUDGET_EXHAUSTED")
+        if not response.is_file():raise RuntimeError("V11_REMOTE_GEMINI_PENDING:"+identity)
+        retry_file=session/"retry.json"
+        expected={"request_id":identity,"error":error,"retry_number":len(previous)+1}
+        if retry_file.exists():
+            record=json.loads(retry_file.read_text())
+            if any(record.get(k)!=v for k,v in expected.items()):raise RuntimeError("REMOTE_GEMINI_RETRY_IDENTITY")
+        else:
+            record={**expected,"not_before":now+delays[error]}
+            atomic(retry_file,canonical(record))
+        if now<record["not_before"]:
+            raise RuntimeError("V11_REMOTE_GEMINI_RETRY_DEFERRED:"+identity)
+        # Atomic move on the same private filesystem. Past authenticated
+        # evidence is retained. The next exact request receives a fresh session.
+        session.rename(archive/("%04d"%(len(previous)+1)))
+    raise RuntimeError("V11_REMOTE_GEMINI_PENDING:"+identity)
+
 def ask(model,prompt,parts,search,root):
     folder,identity=make_request(model,prompt,parts,search,root)
     session=folder/"session"
@@ -51,8 +87,9 @@ def ask(model,prompt,parts,search,root):
     if response.is_file():
         from .v11_media_client import restore
         restored=restore(response,session)
-        if restored["status"]!="PASS":raise RuntimeError("REMOTE_GEMINI_CALL_BLOCKED")
         result=json.loads(Path(restored["report_path"]).read_text())
+        if restored["status"]!="PASS":
+            recover_deferred(folder,identity,session,response,result)
         if result.get("request_id")!=identity or not isinstance(result.get("response"),dict):raise RuntimeError("REMOTE_GEMINI_RESPONSE_IDENTITY")
         return result["response"]
     # Optional authenticated local gh path. ChatGPT uses its connector and
@@ -60,8 +97,9 @@ def ask(model,prompt,parts,search,root):
     if os.getenv("FVC_GEMINI_REMOTE_GH")=="1":
         from .v11_actions_media_bridge import run
         restored=run(session,gemini_request=folder/"request.json",authorized=True)
-        if restored["status"]!="PASS":raise RuntimeError("REMOTE_GEMINI_CALL_BLOCKED")
         result=json.loads(Path(restored["report_path"]).read_text())
+        if restored["status"]!="PASS":
+            recover_deferred(folder,identity,session,response,result)
         if result.get("request_id")!=identity:raise RuntimeError("REMOTE_GEMINI_RESPONSE_IDENTITY")
         return result["response"]
     raise RuntimeError("V11_REMOTE_GEMINI_PENDING:"+identity)
