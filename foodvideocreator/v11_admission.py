@@ -37,7 +37,7 @@ FINAL_CHECKS = ("body_preserved", "approved_subtitle_only", "thumbnail_identity"
                 "thumbnail_at_start", "original_overlay_absent", "repair_artifacts",
                 "safety_notice", "framing", "audio_sync", "timeline", "full_decode")
 
-def require_final(path, master_state, *, approved_video_sha, approved_thumbnail_sha):
+def require_final(path, master_state, *, approved_video_sha, approved_thumbnail_sha, approved_video_path=None, approved_thumbnail_path=None, approved_text=None):
     if not enabled():
         return None
     cmd = os.getenv("FVC_FINAL_INSPECT")
@@ -50,7 +50,9 @@ def require_final(path, master_state, *, approved_video_sha, approved_thumbnail_
                         "master_sha256":master_state["master_sha256"],
                         "approved_video_sha256":approved_video_sha,
                         "approved_thumbnail_sha256":approved_thumbnail_sha,
-                        "analysis":master_state["analysis"]}, 1800)
+                        "analysis":master_state["analysis"],"approved_video_path":str(approved_video_path) if approved_video_path else None,
+                        "approved_thumbnail_path":str(approved_thumbnail_path) if approved_thumbnail_path else None,
+                        "approved_text":approved_text}, 1800)
     expected = {"sha256":digest, "master_sha256":master_state["master_sha256"],
                 "approved_video_sha256":approved_video_sha, "approved_thumbnail_sha256":approved_thumbnail_sha}
     if any(report.get(k) != v for k,v in expected.items()) or sha(p) != digest:
