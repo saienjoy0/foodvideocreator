@@ -144,6 +144,23 @@ def run_job(sources, job_dir, analyze_cmd, render_cmd, inspect_cmd, *, attempts=
                 return save("BLOCKED", reason="source analysis/transcript/timeline incomplete")
             save("RUNNING", analysis=analysis)
         for _ in range(attempts):
+            previous=state["attempts"][-1] if state["attempts"] else {}
+            if "check:transcript_complete" in previous.get("errors",[]):
+                # Re-rendering the same text evidence cannot repair a bad ASR.
+                # Ask the actual analyzer to re-listen; reuse verified visual
+                # plans, but never promote a transcript just to clear QA.
+                refreshed=call(analyze_cmd,{"sources":manifest,"job_dir":str(job),"previous_analysis":analysis,
+                      "repair_reason":"transcript_complete"},timeout)
+                if (refreshed.get("source_sha256")!=[s["sha256"] for s in manifest]
+                    or refreshed.get("transcript_status")!="PASS"
+                    or type(refreshed.get("audio_expected")) is not bool
+                    or not isinstance(refreshed.get("speech"),list)
+                    or not isinstance(refreshed.get("screen_text"),list)
+                    or not refreshed.get("timeline")):
+                    return save("BLOCKED",reason="transcript reanalysis incomplete")
+                state.setdefault("transcript_reanalysis",[]).append({"after_attempt":previous.get("number"),"previous_speech":analysis.get("speech",[]),"new_speech":refreshed["speech"]})
+                analysis=refreshed
+                save("RUNNING",analysis=analysis)
             number = len(state["attempts"]) + 1
             candidate = job / f"candidate_{number:04d}.mp4"
             if candidate.exists():
