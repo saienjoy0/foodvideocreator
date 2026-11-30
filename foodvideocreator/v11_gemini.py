@@ -4,6 +4,7 @@ import json
 import os
 import time
 import subprocess
+from .v11_gemini_resilience import Checkpoint,request_key,pace,retry_delay,deferred,status_code
 from pathlib import Path
 
 class GeminiJSON:
@@ -13,6 +14,13 @@ class GeminiJSON:
         self.calls=0
         if not 0<self.max_calls<=10000:raise ValueError("invalid API call budget")
         self.remote_spool=os.getenv("FVC_GEMINI_REMOTE_SPOOL","").strip()
+        self.cache_root=os.getenv("FVC_GEMINI_CHECKPOINT","").strip()
+        self.cache=Checkpoint(self.cache_root) if self.cache_root else None
+        self.cache_hits=0
+        self.pending=None
+        self.min_interval=float(os.getenv("FVC_GEMINI_MIN_INTERVAL","2"))
+        self.retry_wait=float(os.getenv("FVC_GEMINI_RETRY_WAIT","45"))
+        if not 0<=self.min_interval<=60 or not 0<=self.retry_wait<=180:raise ValueError("invalid rate-limit budget")
         if self.remote_spool:return
         from importlib.metadata import version
         if version("google-genai")!="2.25.0":
@@ -36,15 +44,30 @@ class GeminiJSON:
         with Image.open(path) as im:
             im.load(); buf=io.BytesIO(); im.convert("RGB").save(buf,format="JPEG",quality=91)
         return self.part(buf.getvalue(),"image/jpeg")
-    def ask(self,prompt,parts=(),*,search=False):
+    def remember(self):
+        # Only callers that completed all structural/semantic checks may commit.
+        if self.pending and self.cache:
+            self.cache.put(*self.pending)
+        self.pending=None
+    def ask(self,prompt,parts=(),*,search=False,checkpoint=False):
+        self.pending=None
+        parts=list(parts)
+        key=request_key(self.model,prompt,parts,search) if checkpoint and self.cache else None
+        if key:
+            found=self.cache.get(key)
+            if found is not None:
+                self.cache_hits+=1
+                return found
         if self.remote_spool:
             if self.calls>=self.max_calls:raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
             self.calls+=1
             from .v11_remote_gemini import ask
             return ask(self.model,prompt,parts,search,self.remote_spool)
+        remaining=self.retry_wait
         for attempt in range(3):
             if self.calls>=self.max_calls: raise RuntimeError("GEMINI_CALL_BUDGET_EXHAUSTED")
             self.calls+=1
+            pace(self.cache_root,self.min_interval)
             try:
                 config={"temperature":0,"max_output_tokens":24576}
                 if search: config["tools"]=[self.types.Tool(google_search=self.types.GoogleSearch())]
@@ -61,10 +84,18 @@ class GeminiJSON:
                     if not meta or not meta.grounding_chunks or not meta.grounding_supports:
                         raise RuntimeError("GEMINI_SEARCH_EVIDENCE_MISSING")
                     data["_grounding"]=meta.model_dump(mode="json",exclude_none=True)
+                if key:
+                    import copy
+                    self.pending=(key,copy.deepcopy(data))
                 return data
             except Exception as exc:
                 # API errors may contain private prompt or key: never log their body.
-                status=getattr(exc,"code",None)
+                status=status_code(exc)
+                code=deferred(exc)
+                if code:
+                    delay=retry_delay(exc,attempt,remaining) if attempt<2 else None
+                    if delay is None:raise RuntimeError(code) from None
+                    time.sleep(delay);remaining-=delay;continue
                 if status in (400,401,403,404) or attempt==2:
                     raise RuntimeError("GEMINI_MEDIA_REQUEST_FAILED:"+type(exc).__name__+":"+str(status)) from None
                 time.sleep(1+attempt*2)
