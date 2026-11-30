@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 from pathlib import Path
@@ -29,9 +30,21 @@ def write_json(path, data):
     tmp.replace(path)
 
 
+class AdapterBlocked(ValueError):
+    pass
+
+
 def call(command, payload, timeout):
-    result = subprocess.run(shlex.split(command), input=json.dumps(payload),
-                            text=True, capture_output=True, check=True, timeout=timeout)
+    try:
+        result = subprocess.run(shlex.split(command), input=json.dumps(payload),
+                                text=True, capture_output=True, check=True, timeout=timeout)
+    except subprocess.CalledProcessError as exc:
+        # Save only the adapter's bounded machine-readable error code; never
+        # expose arbitrary stderr, source transcripts, paths or API credentials.
+        matches=re.findall(r"V11_ADAPTER_BLOCKED:[A-Za-z]+Error:([A-Z][A-Z0-9_]*(?::[A-Za-z0-9_]+)*)",exc.stderr or "")
+        if matches:
+            raise AdapterBlocked(matches[-1][:160]) from None
+        raise
     value = json.loads(result.stdout)
     if not isinstance(value, dict):
         raise ValueError("adapter must return a JSON object")
@@ -159,12 +172,12 @@ def run_job(sources, job_dir, analyze_cmd, render_cmd, inspect_cmd, *, attempts=
                     entry["status"] = "PASS"
                     return save("PASS", master=str(candidate), master_sha256=digest, reason=None)
             except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
-                entry["errors"] = [type(exc).__name__]
+                entry["errors"] = [str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__]
             entry["status"] = "FAIL"
             save("FAIL")
         return save("BLOCKED", reason="attempt budget exhausted; resume with same job directory")
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        return save("BLOCKED", reason=type(exc).__name__)
+        return save("BLOCKED", reason=str(exc) if isinstance(exc,AdapterBlocked) else type(exc).__name__)
 
 
 def main(argv=None):
